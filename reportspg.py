@@ -2805,17 +2805,17 @@ def render_admin_dashboard():
                 )
 
     with st.container(border=True):
-    st.markdown("### Analitik & Evaluasi")
-    analytics_columns = st.columns(2)   # 2x2 grid
-    analytics_items = [
-        ("📊  Demografi & Wilayah", "Analitik", "admin_card_analytics"),
-        ("📍  Peta Rute", "Peta_Rute", "admin_card_map"),
-        ("🧪  Evaluasi\nCompliance & Integrity", "Evaluasi", "admin_card_eval"),
-        ("📊  Evaluasi Lanjutan\nProductivity · Target · Brand", "Evaluasi_Lanjutan", "admin_card_eval_adv"),
-    ]
-    for idx, (label, view, key) in enumerate(analytics_items):
-        with analytics_columns[idx % 2]:
-            _render_admin_menu_card(label, view, key)
+        st.markdown("### Analitik & Evaluasi")
+        analytics_columns = st.columns(2)
+        analytics_items = [
+            ("📊  Demografi & Wilayah", "Analitik", "admin_card_analytics"),
+            ("📍  Peta Rute", "Peta_Rute", "admin_card_map"),
+            ("🧪  Evaluasi\nCompliance & Integrity", "Evaluasi", "admin_card_eval"),
+            ("📊  Evaluasi Lanjutan\nProductivity · Target · Brand", "Evaluasi_Lanjutan", "admin_card_eval_adv"),
+        ]
+        for idx, (label, view, key) in enumerate(analytics_items):
+            with analytics_columns[idx % 2]:
+                _render_admin_menu_card(label, view, key)
             
     st.markdown("---")
     st.markdown("#### ☁️ Backup & Load Data")
