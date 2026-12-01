@@ -30,6 +30,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+from pages.admin.evaluation_advanced import render_evaluation_advanced
 
 from schedule_entry import (
     SCHEDULE_DETAIL_FILE,
@@ -2804,17 +2805,18 @@ def render_admin_dashboard():
                 )
 
     with st.container(border=True):
-        st.markdown("### Analitik")
-        analytics_columns = st.columns(3)
-        analytics_items = [
-            ("📊  Demografi & Wilayah", "Analitik", "admin_card_analytics"),
-            ("📍  Peta Rute", "Peta_Rute", "admin_card_map"),
-            ("🧪  Evaluasi\nCompliance & Data Integrity", "Evaluasi", "admin_card_eval"),
-        ]
-        for column, (label, view, key) in zip(analytics_columns, analytics_items):
-            with column:
-                _render_admin_menu_card(label, view, key)
-
+    st.markdown("### Analitik & Evaluasi")
+    analytics_columns = st.columns(2)   # 2x2 grid
+    analytics_items = [
+        ("📊  Demografi & Wilayah", "Analitik", "admin_card_analytics"),
+        ("📍  Peta Rute", "Peta_Rute", "admin_card_map"),
+        ("🧪  Evaluasi\nCompliance & Integrity", "Evaluasi", "admin_card_eval"),
+        ("📊  Evaluasi Lanjutan\nProductivity · Target · Brand", "Evaluasi_Lanjutan", "admin_card_eval_adv"),
+    ]
+    for idx, (label, view, key) in enumerate(analytics_items):
+        with analytics_columns[idx % 2]:
+            _render_admin_menu_card(label, view, key)
+            
     st.markdown("---")
     st.markdown("#### ☁️ Backup & Load Data")
     render_google_sheet_backup_controls()
@@ -7734,7 +7736,8 @@ ADMIN_PAGES = {
     'Master_Laporan': render_admin_records,
     'Supabase_SQL': render_admin_sql_editor,
     'Upload_Penjualan': render_admin_upload_sales,
-    'Evaluasi': render_evaluation,   
+    'Evaluasi': render_evaluation, 
+    'Evaluasi_Lanjutan': render_evaluation_advanced,
 }
 
 
