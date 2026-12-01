@@ -29,7 +29,7 @@ MASTER_SPG_FILE = "master_nama_spg.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
 MASTER_TEAM_NAME_FILE = "master_nama_team.json"
-JADWAL_SPG_FILE = "Jadwal SPG 1.1.xlsx"
+JADWAL_SPG_FILE = "Jadwal SPG YC.xlsx"
 LOCKED_LKK_POINT_FILE = "titik_lkk_aktif_team.json"
 WARKOP_VISIT_STATUS_FILE = "status_warkop_kunjungan.json"
 GEOJSON_INDEX_FILE = os.path.join("geojson_by_kecamatan", "_index.json")
@@ -1138,7 +1138,7 @@ def parse_flat_schedule_header(column):
 
 def _parse_flat_row_schedule_upload(uploaded_file):
     """
-    Parser khusus format tabel baru (`Jadwal SPG 1.1_2.xlsx`):
+    Parser khusus format tabel baru (`Jadwal SPG YC_2.xlsx`):
     Tanggal | Nama Team | Nama SPG 1 | Nama SPG 2 | Nama Supervisi | Kendaraan / Plat Nomor | Kota | Sektor
     """
     uploaded_file.seek(0)
