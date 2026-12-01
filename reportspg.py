@@ -7733,6 +7733,7 @@ ADMIN_PAGES = {
     'Master_Laporan': render_admin_records,
     'Supabase_SQL': render_admin_sql_editor,
     'Upload_Penjualan': render_admin_upload_sales,
+    'Evaluasi': render_evaluation,   
 }
 
 
