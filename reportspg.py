@@ -59,7 +59,7 @@ MASTER_SPG_FILE = "master_nama_spg.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
 MASTER_TEAM_NAME_FILE = "master_nama_team.json"
-JADWAL_SPG_FILE = "Jadwal SPG 1.1.xlsx"
+JADWAL_SPG_FILE = "Jadwal SPG YC.xlsx"
 LOCKED_LKK_POINT_FILE = "titik_lkk_aktif_team.json"
 WARKOP_VISIT_STATUS_FILE = "status_warkop_kunjungan.json"
 GEO_TAG_SETTINGS_FILE = "pengaturan_geotag.json"
@@ -3160,7 +3160,7 @@ def render_admin_locations():
                             )
                             st.rerun()
         else:
-            st.info("Belum ada data jadwal pada `Jadwal SPG 1.1.xlsx`.")
+            st.info("Belum ada data jadwal pada `Jadwal SPG YC.xlsx`.")
 
     with tab_wrk_add:
         st.markdown("#### Tambah titik warkop / LKK baru")
