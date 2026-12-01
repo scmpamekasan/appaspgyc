@@ -23,7 +23,7 @@ import streamlit as st
 from shapely.geometry import Point
 from sqlparse.tokens import Comment
 from streamlit_js_eval import get_geolocation
-
+from pages.admin.evaluation import render_evaluation
 st.set_page_config(
     page_title="YC Agency | Laporan & Monitoring SPG",
     page_icon="📝",
@@ -2805,10 +2805,11 @@ def render_admin_dashboard():
 
     with st.container(border=True):
         st.markdown("### Analitik")
-        analytics_columns = st.columns(2)
+        analytics_columns = st.columns(3)
         analytics_items = [
             ("📊  Demografi & Wilayah", "Analitik", "admin_card_analytics"),
             ("📍  Peta Rute", "Peta_Rute", "admin_card_map"),
+            ("🧪  Evaluasi\nCompliance & Data Integrity", "Evaluasi", "admin_card_eval"),
         ]
         for column, (label, view, key) in zip(analytics_columns, analytics_items):
             with column:
