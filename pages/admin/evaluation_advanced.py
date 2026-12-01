@@ -426,20 +426,49 @@ def build_demografi_crosstab(df_sales: pd.DataFrame) -> tuple[pd.DataFrame, pd.D
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
     work = df_sales.copy()
-    work["Brand_Rokok"] = work["Brand_Rokok"].astype(str).str.strip()
 
-    gender_brand = pd.crosstab(
-        work["Gender"], work["Brand_Rokok"],
-        values=work["Jumlah_Bungkus"], aggfunc="sum", fill_value=0,
-    )
-    umur_brand = pd.crosstab(
-        work["Range_Umur"], work["Brand_Rokok"],
-        values=work["Jumlah_Bungkus"], aggfunc="sum", fill_value=0,
-    )
-    kota_brand = pd.crosstab(
-        work["Kota_Kab"], work["Brand_Rokok"],
-        values=work["Jumlah_Bungkus"], aggfunc="sum", fill_value=0,
-    )
+    # --- Bersihkan kolom yang dipakai ---
+    # 1. Pastikan Jumlah_Bungkus numerik
+    work["Jumlah_Bungkus"] = pd.to_numeric(
+        work["Jumlah_Bungkus"], errors="coerce"
+    ).fillna(0)
+
+    # 2. Bersihkan string: strip, ganti kosong/nan/- jadi "(Tidak Diisi)"
+    def _clean_col(series, fallback="(Tidak Diisi)"):
+        s = series.astype(str).str.strip()
+        mask = s.str.casefold().isin({"", "nan", "none", "-", "null"})
+        s = s.mask(mask, fallback)
+        return s
+
+    work["Gender"] = _clean_col(work["Gender"]) if "Gender" in work.columns else "(Tidak Diisi)"
+    work["Brand_Rokok"] = _clean_col(work["Brand_Rokok"]) if "Brand_Rokok" in work.columns else "(Tidak Diisi)"
+    work["Range_Umur"] = _clean_col(work["Range_Umur"]) if "Range_Umur" in work.columns else "(Tidak Diisi)"
+    work["Kota_Kab"] = _clean_col(work["Kota_Kab"]) if "Kota_Kab" in work.columns else "(Tidak Diisi)"
+
+    # 3. Helper crosstab yang aman
+    def _safe_crosstab(index_col, columns_col, values_col):
+        try:
+            # Buang baris yang index/column-nya kosong (setelah cleaning harusnya tidak ada)
+            sub = work[[index_col, columns_col, values_col]].dropna()
+            if sub.empty:
+                return pd.DataFrame()
+            # Cek minimal ada 1 nilai unik di index & columns
+            if sub[index_col].nunique() == 0 or sub[columns_col].nunique() == 0:
+                return pd.DataFrame()
+            return pd.crosstab(
+                sub[index_col],
+                sub[columns_col],
+                values=sub[values_col],
+                aggfunc="sum",
+                fill_value=0,
+            )
+        except (TypeError, ValueError, KeyError):
+            return pd.DataFrame()
+
+    gender_brand = _safe_crosstab("Gender", "Brand_Rokok", "Jumlah_Bungkus")
+    umur_brand = _safe_crosstab("Range_Umur", "Brand_Rokok", "Jumlah_Bungkus")
+    kota_brand = _safe_crosstab("Kota_Kab", "Brand_Rokok", "Jumlah_Bungkus")
+
     return gender_brand, umur_brand, kota_brand
 
 
