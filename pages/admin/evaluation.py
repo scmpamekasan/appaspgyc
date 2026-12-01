@@ -352,10 +352,21 @@ def _integrity_hp_invalid(df_sales: pd.DataFrame) -> pd.DataFrame:
     if df_sales is None or df_sales.empty:
         return pd.DataFrame()
     work = df_sales.copy()
-    work["No_HP_Clean"] = work["No_HP"].astype(str).str.replace(r"\D", "", regex=True)
 
-    def _check(nohp):
-        if not nohp or nohp == "nan":
+    # Bersihkan No_HP: pastikan string, buang NaN, ambil digit saja
+    work["No_HP_Clean"] = (
+        work["No_HP"]
+        .fillna("")                       # NaN -> ""
+        .astype(str)                      # semua jadi string
+        .str.replace(r"\D", "", regex=True)  # hanya digit
+    )
+
+    def _check(nohp) -> str:
+        # Pastikan string & tidak NaN
+        if nohp is None:
+            return "Kosong"
+        nohp = str(nohp).strip()
+        if nohp == "" or nohp.casefold() == "nan":
             return "Kosong"
         if len(nohp) < 9 or len(nohp) > 15:
             return f"Panjang tidak wajar ({len(nohp)})"
