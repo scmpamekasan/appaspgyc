@@ -25,7 +25,7 @@ from sqlparse.tokens import Comment
 from streamlit_js_eval import get_geolocation
 
 st.set_page_config(
-    page_title="Ayu Agency | Laporan & Monitoring SPG",
+    page_title="YC Agency | Laporan & Monitoring SPG",
     page_icon="📝",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -3349,7 +3349,7 @@ def render_admin_login():
         """
         <div class="login-header">
             <div style="font-size: 2.2rem; margin-bottom: 4px;">🔐</div>
-            <span class="login-kicker">AYU AGENCY · CONTROL CENTER</span>
+            <span class="login-kicker">YC AGENCY · CONTROL CENTER</span>
             <h1>PORTAL ADMIN &amp; SUPERVISOR</h1>
             <p>Kelola data master dan pantau operasional lapangan dari satu tempat.</p>
         </div>
@@ -6314,7 +6314,7 @@ def run_app():
             """
             <div class="login-header">
                 <div style="font-size: 2.2rem; margin-bottom: 4px;">📝</div>
-                <span class="login-kicker">AYU AGENCY</span>
+                <span class="login-kicker">YC AGENCY</span>
                 <h1>APLIKASI LAPORAN &amp; MONITORING SPG</h1>
                 <p>Pantau aktivitas lapangan, jadwal tim, dan laporan penjualan dalam satu ruang kerja.</p>
             </div>
