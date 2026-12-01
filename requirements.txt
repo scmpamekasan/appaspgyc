@@ -1,0 +1,11 @@
+streamlit>=1.30
+numpy>=1.26
+pandas>=2.2
+geopandas>=1.0
+openpyxl>=3.1
+streamlit-js-eval
+shapely>=2.0
+pydeck
+supabase
+psycopg[binary]>=3.2
+sqlparse>=0.5

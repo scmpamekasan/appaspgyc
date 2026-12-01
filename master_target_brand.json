@@ -1,0 +1,87 @@
+{
+  "D.Super 12": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "D_Super"
+  },
+  "D.Super Kretek 12": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "D_Super"
+  },
+  "MLD Fresh Cola 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "D_Super"
+  },
+  "D.76 Apel Royal 12": {
+    "target_spg": 50,
+    "target_team": 100,
+    "group": "D_76_Apel"
+  },
+  "D.76 Apel 12": {
+    "target_spg": 50,
+    "target_team": 100,
+    "group": "D_76_Apel"
+  },
+  "Djarum 76 Aksara 12": {
+    "target_spg": 50,
+    "target_team": 100
+  },
+  "Black Matcha K12": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "Black_Matcha"
+  },
+  "Black Matcha Siro 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "Black_Matcha"
+  },
+  "Black Matcha Kuro 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "Black_Matcha"
+  },
+  "Forte Fuji Apple 20": {
+    "target_spg": 30,
+    "target_team": 60,
+    "group": "Forte"
+  },
+  "Forte Hokkaido Melon 20": {
+    "target_spg": 30,
+    "target_team": 60,
+    "group": "Forte"
+  },
+  "LA Lights 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "LA_Family"
+  },
+  "LA Ice 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "LA_Family"
+  },
+  "LA Ice Purple Boost 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "LA_Family"
+  },
+  "LA Ice Mangoboost 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "LA_Family"
+  },
+  "LA Bold 16": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "Bold_Family"
+  },
+  "LA Bold 20": {
+    "target_spg": 40,
+    "target_team": 80,
+    "group": "Bold_Family"
+  }
+    
+}
