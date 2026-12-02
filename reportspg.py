@@ -3637,7 +3637,7 @@ def render_admin_map():
         ]
 
     if not df_warkop_titik.empty:
-        st.caption(f"⚪ Menampilkan {len(df_warkop_titik)} titik warkop putih.")
+        st.caption(f"⚪ Menampilkan {len(df_warkop_titik)} titik warkop sesuai polygon sektor / kecamatan.")
     else:
         st.caption("ℹ️ Tidak ada titik warkop yang bisa ditampilkan (cek file Excel / filter kecamatan).")
 
