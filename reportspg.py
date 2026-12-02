@@ -3744,7 +3744,7 @@ def render_admin_map():
                 get_fill_color="Titik_Color",
                 get_line_color=[255, 255, 255, 240],
                 line_width_min_pixels=2,
-                get_radius=75,
+                get_radius=25,
                 pickable=True,
             )
         )
