@@ -3616,7 +3616,8 @@ def render_admin_map():
         )
 
     # ============================================================
-    # LAYER TITIK WARKOP PUTIH (selalu ditambahkan)
+    # LAYER TITIK WARKOP PUTIH (data disiapkan di sini,
+    # layer-nya ditambahkan PALING AKHIR agar di atas orange)
     # ============================================================
     df_warkop_titik = load_warkop_titik(
         WARKOP_GEOJSON_FILE,
@@ -3636,23 +3637,6 @@ def render_admin_map():
         ]
 
     if not df_warkop_titik.empty:
-        layers_list.append(
-            pdk.Layer(
-                "ScatterplotLayer",
-                data=df_warkop_titik.to_dict(orient="records"),
-                get_position=["Longitude", "Latitude"],
-                get_fill_color=[255, 255, 255, 230],
-                get_line_color=[30, 30, 30, 220],
-                stroked=True,
-                filled=True,
-                line_width_min_pixels=1,
-                get_radius=25,
-                radius_min_pixels=3,
-                radius_max_pixels=10,
-                pickable=True,
-                auto_highlight=True,
-            )
-        )
         st.caption(f"⚪ Menampilkan {len(df_warkop_titik)} titik warkop putih.")
     else:
         st.caption("ℹ️ Tidak ada titik warkop yang bisa ditampilkan (cek file Excel / filter kecamatan).")
@@ -3765,6 +3749,26 @@ def render_admin_map():
                 )
             )
 
+        # --- Layer warkop putih DITAMBAHKAN PALING AKHIR agar di atas orange ---
+        if not df_warkop_titik.empty:
+            layers_list.append(
+                pdk.Layer(
+                    "ScatterplotLayer",
+                    data=df_warkop_titik.to_dict(orient="records"),
+                    get_position=["Longitude", "Latitude"],
+                    get_fill_color=[255, 255, 255, 255],
+                    get_line_color=[30, 30, 30, 255],
+                    stroked=True,
+                    filled=True,
+                    line_width_min_pixels=1,
+                    get_radius=30,
+                    radius_min_pixels=4,
+                    radius_max_pixels=14,
+                    pickable=True,
+                    auto_highlight=True,
+                )
+            )
+
         view_state = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=12, pitch=30)
 
         st.markdown("#### 🔗 Buka Titik di Google Maps")
@@ -3823,6 +3827,25 @@ def render_admin_map():
         center_lon = float(df_warkop_titik["Longitude"].mean())
         view_state = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=11, pitch=0)
         st.info("Belum ada data kunjungan pada filter ini. Peta menampilkan titik warkop saja.")
+
+        # --- Layer warkop putih untuk mode tanpa data penjualan ---
+        layers_list.append(
+            pdk.Layer(
+                "ScatterplotLayer",
+                data=df_warkop_titik.to_dict(orient="records"),
+                get_position=["Longitude", "Latitude"],
+                get_fill_color=[255, 255, 255, 255],
+                get_line_color=[30, 30, 30, 255],
+                stroked=True,
+                filled=True,
+                line_width_min_pixels=1,
+                get_radius=30,
+                radius_min_pixels=4,
+                radius_max_pixels=14,
+                pickable=True,
+                auto_highlight=True,
+            )
+        )
 
     # ============================================================
     # RENDER PETA (selalu, selama ada layer)
