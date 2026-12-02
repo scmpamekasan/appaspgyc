@@ -3829,18 +3829,19 @@ def render_admin_map():
     # ============================================================
     if layers_list and view_state is not None:
         tooltip_html = (
-            "<b>{Nama}</b><br/>{Alamat}<br/>Sektor: {Sektor}"
-            if df_filtered_map.empty
-            else (
-                "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
-                "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
-                "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
-                "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
-                "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
-                "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
-                "<b>Koordinat:</b> {Koordinat_Str}<br/>"
-                "<b>Waktu Lengkap:</b> {Waktu}"
-            )
+            "<b>Nama:</b> {Nama}<br/>"
+            "<b>Alamat:</b> {Alamat}<br/>"
+            "<b>Sektor:</b> {Sektor}<br/>"
+            "<b>Kota:</b> {Kota}<br/>"
+            "<hr style='margin:4px 0;border:none;border-top:1px solid #334155;'/>"
+            "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
+            "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
+            "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
+            "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
+            "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
+            "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
+            "<b>Koordinat:</b> {Koordinat_Str}<br/>"
+            "<b>Waktu Lengkap:</b> {Waktu}"
         )
         deck_map = pdk.Deck(
             layers=layers_list,
@@ -3853,6 +3854,7 @@ def render_admin_map():
         st.pydeck_chart(deck_map)
     else:
         st.warning("Tidak ada layer yang bisa ditampilkan pada peta.")
+        
 
     st.markdown("---")
     if st.button("⬅️ Kembali ke Dashboard"):
