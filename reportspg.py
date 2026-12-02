@@ -3848,103 +3848,100 @@ def render_admin_map():
         )
 
     # ============================================================
-    # RENDER PETA — DUA TAB: KUNJUNGAN SPG & TITIK WARKOP
+    # RENDER PETA — MODE: KUNJUNGAN / WARKOP / GABUNGAN
     # ============================================================
     if layers_list and view_state is not None:
-        tab_kunjungan, tab_warkop = st.tabs(
-            ["🚗 Kunjungan SPG", "⚪ Titik Warkop"]
+        mode_tampilan = st.radio(
+            "Tampilan peta",
+            options=["Gabungan", "Kunjungan SPG", "Titik Warkop"],
+            index=0,
+            horizontal=True,
+            key="peta_mode_tampilan",
         )
 
-        # --------------------------------------------------------
-        # TAB 1 — KUNJUNGAN SPG
-        # Tooltip: Urutan, Jam, Warkop, Wilayah, Team/SPG, Plat,
-        #          Brand, Koordinat, Waktu
-        # --------------------------------------------------------
-        with tab_kunjungan:
-            layers_kunjungan = [
-                lyr for lyr in layers_list
-                if not (
-                    isinstance(lyr, pdk.Layer)
-                    and getattr(lyr, "type", "") == "ScatterplotLayer"
-                    and getattr(lyr, "data", None)
-                    and isinstance(getattr(lyr, "data"), list)
-                    and getattr(lyr, "data")
-                    and isinstance(getattr(lyr, "data")[0], dict)
-                    and "Nama" in getattr(lyr, "data")[0]
-                    and "Alamat" in getattr(lyr, "data")[0]
-                )
-            ]
+        # Pisahkan layer berdasarkan tipe data record-nya
+        def _layer_punya_field(layer, field):
+            data = getattr(layer, "data", None)
+            return (
+                isinstance(layer, pdk.Layer)
+                and isinstance(data, list)
+                and data
+                and isinstance(data[0], dict)
+                and field in data[0]
+            )
 
-            if layers_kunjungan:
-                deck_kunjungan = pdk.Deck(
-                    layers=layers_kunjungan,
-                    initial_view_state=view_state,
-                    tooltip={
-                        "html": (
-                            "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
-                            "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
-                            "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
-                            "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
-                            "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
-                            "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
-                            "<b>Koordinat:</b> {Koordinat_Str}<br/>"
-                            "<b>Waktu Lengkap:</b> {Waktu}"
-                        ),
-                        "style": {"backgroundColor": "#0F172A", "color": "white"},
-                    },
-                )
-                st.pydeck_chart(deck_kunjungan)
-            else:
-                st.info(
-                    "Belum ada data kunjungan pada filter ini. "
-                    "Buka tab **⚪ Titik Warkop** untuk melihat sebaran warkop."
-                )
+        layers_kunjungan = [
+            lyr for lyr in layers_list
+            if not _layer_punya_field(lyr, "Nama")
+        ]
+        layers_warkop = [
+            lyr for lyr in layers_list
+            if not _layer_punya_field(lyr, "Urutan")
+        ]
+        layers_gabungan = layers_list
 
-        # --------------------------------------------------------
-        # TAB 2 — TITIK WARKOP
-        # Tooltip: Nama, Alamat, Sektor (+ Kota jika ada)
-        # --------------------------------------------------------
-        with tab_warkop:
-            layers_warkop = [
-                lyr for lyr in layers_list
-                if not (
-                    isinstance(lyr, pdk.Layer)
-                    and getattr(lyr, "type", "") == "ScatterplotLayer"
-                    and getattr(lyr, "data", None)
-                    and isinstance(getattr(lyr, "data"), list)
-                    and getattr(lyr, "data")
-                    and isinstance(getattr(lyr, "data")[0], dict)
-                    and "Urutan" in getattr(lyr, "data")[0]
-                )
-            ]
+        tooltip_kunjungan = {
+            "html": (
+                "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
+                "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
+                "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
+                "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
+                "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
+                "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
+                "<b>Koordinat:</b> {Koordinat_Str}<br/>"
+                "<b>Waktu Lengkap:</b> {Waktu}"
+            ),
+            "style": {"backgroundColor": "#0F172A", "color": "white"},
+        }
+        ada_kota = not df_warkop_titik.empty and "Kota" in df_warkop_titik.columns
+        tooltip_warkop = {
+            "html": (
+                "<b>Nama:</b> {Nama}<br/>"
+                "<b>Alamat:</b> {Alamat}<br/>"
+                "<b>Sektor:</b> {Sektor}<br/>"
+                + ("<b>Kota:</b> {Kota}<br/>" if ada_kota else "")
+            ),
+            "style": {"backgroundColor": "#0F172A", "color": "white"},
+        }
+        # Tooltip gabungan: memuat semua field, baris kosong diabaikan PyDeck
+        tooltip_gabungan = {
+            "html": (
+                "<b>Nama:</b> {Nama}<br/>"
+                "<b>Alamat:</b> {Alamat}<br/>"
+                "<b>Sektor:</b> {Sektor}<br/>"
+                + ("<b>Kota:</b> {Kota}<br/>" if ada_kota else "")
+                + "<hr style='margin:4px 0;border:none;border-top:1px solid #334155;'/>"
+                "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
+                "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
+                "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
+                "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
+                "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
+                "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
+                "<b>Koordinat:</b> {Koordinat_Str}<br/>"
+                "<b>Waktu Lengkap:</b> {Waktu}"
+            ),
+            "style": {"backgroundColor": "#0F172A", "color": "white"},
+        }
 
-            if layers_warkop:
-                # Tambahkan {Kota} ke tooltip hanya jika kolomnya ada di data warkop
-                ada_kota = (
-                    not df_warkop_titik.empty
-                    and "Kota" in df_warkop_titik.columns
-                )
-                tooltip_warkop_html = (
-                    "<b>Nama:</b> {Nama}<br/>"
-                    "<b>Alamat:</b> {Alamat}<br/>"
-                    "<b>Sektor:</b> {Sektor}<br/>"
-                    + ("<b>Kota:</b> {Kota}<br/>" if ada_kota else "")
-                )
+        if mode_tampilan == "Kunjungan SPG":
+            deck_layers = layers_kunjungan
+            deck_tooltip = tooltip_kunjungan
+        elif mode_tampilan == "Titik Warkop":
+            deck_layers = layers_warkop
+            deck_tooltip = tooltip_warkop
+        else:
+            deck_layers = layers_gabungan
+            deck_tooltip = tooltip_gabungan
 
-                deck_warkop = pdk.Deck(
-                    layers=layers_warkop,
-                    initial_view_state=view_state,
-                    tooltip={
-                        "html": tooltip_warkop_html,
-                        "style": {"backgroundColor": "#0F172A", "color": "white"},
-                    },
-                )
-                st.pydeck_chart(deck_warkop)
-            else:
-                st.info(
-                    "Tidak ada titik warkop yang bisa ditampilkan. "
-                    "Cek file Excel / filter kecamatan."
-                )
+        if deck_layers:
+            deck_map = pdk.Deck(
+                layers=deck_layers,
+                initial_view_state=view_state,
+                tooltip=deck_tooltip,
+            )
+            st.pydeck_chart(deck_map)
+        else:
+            st.info("Tidak ada layer untuk mode tampilan ini.")
     else:
         st.warning("Tidak ada layer yang bisa ditampilkan pada peta.")
 
