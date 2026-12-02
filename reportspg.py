@@ -67,6 +67,7 @@ GEO_TAG_SETTINGS_FILE = "pengaturan_geotag.json"
 GEOJSON_INDEX_FILE = os.path.join("geojson_by_kecamatan", "_index.json")
 GEO_TAG_REQUIRE_POLYGON = "require_polygon"
 GEO_TAG_ALLOW_OUTSIDE = "allow_outside"
+WARKOP_GEOJSON_FILE = "WarkopLKK_Sudah_Validasi_Geotag.xlsx"
 
 DEFAULT_SUPERVISI_PIN = "1122"
 DEFAULT_SPG_PIN = "2233"
@@ -515,6 +516,50 @@ def append_new_lkk_to_master(
     }
     df_master = pd.concat([df_master, pd.DataFrame([new_row])], ignore_index=True)
     return save_master_lokasi_excel(df_master)
+    
+@st.cache_data(show_spinner=False)
+def load_warkop_titik(path: str = WARKOP_GEOJSON_FILE, mtime: int = 0) -> pd.DataFrame:
+    """Load titik warkop dari Excel (sheet Data LKK Rapih) untuk layer peta."""
+    empty_cols = ["Nama", "Alamat", "Latitude", "Longitude", "Sektor", "Zona"]
+
+    if not os.path.exists(path):
+        return pd.DataFrame(columns=empty_cols)
+
+    try:
+        xls = pd.ExcelFile(path)
+        sheet_name = "Data LKK Rapih" if "Data LKK Rapih" in xls.sheet_names else xls.sheet_names[0]
+        df = pd.read_excel(xls, sheet_name=sheet_name)
+    except Exception:
+        return pd.DataFrame(columns=empty_cols)
+
+    df.columns = [str(c).strip() for c in df.columns]
+    rename_map = {
+        "Nama LKK (Rapih)": "Nama",
+        "Nama LKK": "Nama",
+        "Alamat LKK (Rapih)": "Alamat",
+        "Alamat LKK": "Alamat",
+        "SEKTOR": "Sektor",
+        "Sektor": "Sektor",
+        "ZONA": "Zona",
+        "Zona": "Zona",
+    }
+    df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
+
+    if "Latitude" not in df.columns:
+        df["Latitude"] = None
+    if "Longitude" not in df.columns:
+        df["Longitude"] = None
+    df["Latitude"] = pd.to_numeric(df["Latitude"], errors="coerce")
+    df["Longitude"] = pd.to_numeric(df["Longitude"], errors="coerce")
+    df = df.dropna(subset=["Latitude", "Longitude"]).copy()
+
+    for col in ("Nama", "Alamat", "Sektor", "Zona"):
+        if col not in df.columns:
+            df[col] = ""
+        df[col] = df[col].astype(str).str.strip()
+
+    return df[empty_cols].reset_index(drop=True)
+
 
 # Source: core/auth.py
 def _hash_pin(pin_plain: str) -> str:
@@ -3395,6 +3440,12 @@ def render_admin_map():
     st.caption("Pantau urutan kunjungan, jam, rute perjalanan, dan batas wilayah poligon kecamatan berdasarkan filter Team SPG, Nama SPG, dan Tanggal.")
 
     df_peta_all = load_database()
+    layers_list = []
+    view_state = None
+
+    # ============================================================
+    # FILTER (hanya jika ada data penjualan)
+    # ============================================================
     if not df_peta_all.empty and "Latitude" in df_peta_all.columns and "Longitude" in df_peta_all.columns:
         df_peta_all = df_peta_all.copy()
         df_peta_all["Latitude"] = pd.to_numeric(df_peta_all["Latitude"], errors="coerce")
@@ -3446,11 +3497,9 @@ def render_admin_map():
                 if cleaned_kota and key not in seen_kota:
                     seen_kota.add(key)
                     relevant_kotas.append(cleaned_kota)
-
         if not relevant_kotas:
             relevant_kotas = ["Surabaya", "Gresik"]
 
-        layers_list = []
         kecamatan_dari_data = []
         if not df_filtered_map.empty and "Kecamatan" in df_filtered_map.columns:
             seen_kec = set()
@@ -3499,8 +3548,8 @@ def render_admin_map():
                 "Poligon Kecamatan Ditampilkan (On-Demand)",
                 options=opsi_kec_peta,
                 key="peta_filter_kecamatan_geojson",
-                max_selections=8,
-                help="Maksimal 8 kecamatan untuk performa optimal.",
+                help="Pilih kecamatan yang ingin ditampilkan poligonnya. "
+                     "Semakin banyak dipilih, semakin berat proses render.",
             )
         with col_poly_reset:
             st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
@@ -3512,92 +3561,167 @@ def render_admin_map():
             st.caption("ℹ️ Tidak ada kecamatan yang dipilih pada filter poligon—poligon tidak digambar (titik & rute tetap tampil).")
 
         if len(kecamatan_peta_terpilih) > 8:
-            st.warning("⚠️ Maksimal 8 kecamatan untuk performa optimal. Menampilkan 8 pertama.")
-            kecamatan_peta_terpilih = kecamatan_peta_terpilih[:8]
+            st.warning("⚠️ Anda memilih lebih dari 8 kecamatan. Render poligon mungkin lebih lambat.")
 
-        features_gabungan = build_polygon_features(tuple(kecamatan_peta_terpilih))
+    else:
+        # Tidak ada data penjualan: filter kecamatan tetap bisa dipakai
+        st.info("Belum ada data koordinat GPS yang terekam. Peta tetap menampilkan titik warkop.")
+        relevant_kotas = ["Surabaya", "Gresik"]
+        opsi_kec_peta = []
+        seen_opsi = set()
+        for kota_name in relevant_kotas:
+            for kc_item in get_geo_districts(kota_name):
+                if kc_item.casefold() not in seen_opsi:
+                    seen_opsi.add(kc_item.casefold())
+                    opsi_kec_peta.append(kc_item)
 
-        if features_gabungan:
+        if "peta_filter_kecamatan_geojson" not in st.session_state:
+            st.session_state["peta_filter_kecamatan_geojson"] = opsi_kec_peta[:3]
+        else:
+            st.session_state["peta_filter_kecamatan_geojson"] = [
+                x for x in st.session_state["peta_filter_kecamatan_geojson"]
+                if x in opsi_kec_peta
+            ]
+
+        kecamatan_peta_terpilih = st.multiselect(
+            "Poligon Kecamatan Ditampilkan (On-Demand)",
+            options=opsi_kec_peta,
+            key="peta_filter_kecamatan_geojson",
+            help="Pilih kecamatan yang ingin ditampilkan poligonnya.",
+        )
+        df_filtered_map = pd.DataFrame()
+
+    # ============================================================
+    # LAYER POLIGON
+    # ============================================================
+    features_gabungan = build_polygon_features(tuple(kecamatan_peta_terpilih))
+    if features_gabungan:
+        layers_list.append(
+            pdk.Layer(
+                "GeoJsonLayer",
+                data={"type": "FeatureCollection", "features": features_gabungan},
+                stroked=True,
+                filled=True,
+                get_fill_color="properties.fill_color",
+                get_line_color="properties.line_color",
+                get_line_width=3,
+                line_width_min_pixels=2,
+                pickable=True,
+                auto_highlight=True,
+            )
+        )
+    elif kecamatan_peta_terpilih:
+        st.warning(
+            "⚠️ File GeoJSON untuk kecamatan terpilih tidak ditemukan atau kosong di folder `geojson_by_kecamatan/`."
+        )
+
+    # ============================================================
+    # LAYER TITIK WARKOP PUTIH (selalu ditambahkan)
+    # ============================================================
+    df_warkop_titik = load_warkop_titik(
+        WARKOP_GEOJSON_FILE,
+        _file_mtime(WARKOP_GEOJSON_FILE),
+    )
+
+    tampilkan_semua_warkop = st.checkbox(
+        "Tampilkan semua titik warkop (abaikan filter kecamatan)",
+        value=not bool(kecamatan_peta_terpilih),
+        key="chk_semua_warkop_peta",
+    )
+
+    if not tampilkan_semua_warkop and kecamatan_peta_terpilih:
+        sektor_set = {str(s).strip().casefold() for s in kecamatan_peta_terpilih}
+        df_warkop_titik = df_warkop_titik[
+            df_warkop_titik["Sektor"].str.strip().str.casefold().isin(sektor_set)
+        ]
+
+    if not df_warkop_titik.empty:
+        layers_list.append(
+            pdk.Layer(
+                "ScatterplotLayer",
+                data=df_warkop_titik.to_dict(orient="records"),
+                get_position=["Longitude", "Latitude"],
+                get_fill_color=[255, 255, 255, 230],
+                get_line_color=[30, 30, 30, 220],
+                stroked=True,
+                filled=True,
+                line_width_min_pixels=1,
+                get_radius=25,
+                radius_min_pixels=3,
+                radius_max_pixels=10,
+                pickable=True,
+                auto_highlight=True,
+            )
+        )
+        st.caption(f"⚪ Menampilkan {len(df_warkop_titik)} titik warkop putih.")
+    else:
+        st.caption("ℹ️ Tidak ada titik warkop yang bisa ditampilkan (cek file Excel / filter kecamatan).")
+
+    # ============================================================
+    # LAYER RUTE & TITIK PENJUALAN (hanya jika ada data)
+    # ============================================================
+    if not df_filtered_map.empty:
+        df_filtered_map = df_filtered_map.sort_values(
+            by=["Waktu_Dt", "Waktu"], ascending=[True, True], na_position="last"
+        ).reset_index(drop=True)
+
+        if pilih_tgl == "Semua Tanggal" and df_filtered_map["Tanggal"].nunique(dropna=True) > 1:
+            df_filtered_map["Urutan"] = df_filtered_map.groupby("Tanggal", dropna=False).cumcount() + 1
+        else:
+            df_filtered_map["Urutan"] = df_filtered_map.index + 1
+
+        df_filtered_map["Jam_Label"] = df_filtered_map["Waktu_Dt"].dt.strftime("%H:%M").fillna("-")
+        df_filtered_map["Warkop_Label"] = df_filtered_map["Warkop_LKK"].fillna("-").astype(str)
+        df_filtered_map["Indikator_Titik"] = (
+            "#" + df_filtered_map["Urutan"].astype(str)
+            + " (" + df_filtered_map["Jam_Label"] + ") - "
+            + df_filtered_map["Warkop_Label"]
+        )
+        _lat_str = df_filtered_map["Latitude"].map(lambda x: f"{x:.6f}")
+        _lon_str = df_filtered_map["Longitude"].map(lambda x: f"{x:.6f}")
+        df_filtered_map["Koordinat_Str"] = _lat_str + ", " + _lon_str
+        df_filtered_map["Link_Google_Maps"] = (
+            "https://www.google.com/maps/search/?api=1&query=" + _lat_str + "," + _lon_str
+        )
+
+        point_palette_rgba = [
+            [234, 88, 12, 235],
+            [37, 99, 235, 235],
+            [22, 163, 74, 235],
+            [147, 51, 234, 235],
+            [219, 39, 119, 235],
+            [13, 148, 136, 235],
+            [202, 138, 4, 235],
+            [71, 85, 105, 235],
+        ]
+        point_palette_hex = [
+            "#EA580C", "#2563EB", "#16A34A", "#9333EA",
+            "#DB2777", "#0D9488", "#CA8A04", "#475569",
+        ]
+
+        if mode_warna_titik == "Per Tanggal":
+            categories = sorted(df_filtered_map["Tanggal"].fillna("-").astype(str).unique().tolist())
+            cat_to_idx = {cat: idx % len(point_palette_rgba) for idx, cat in enumerate(categories)}
+            df_filtered_map["_color_idx"] = df_filtered_map["Tanggal"].fillna("-").astype(str).map(cat_to_idx)
+            df_filtered_map["Titik_Color"] = df_filtered_map["_color_idx"].apply(lambda i: point_palette_rgba[i])
+        elif mode_warna_titik == "Per Nama SPG":
+            categories = sorted(df_filtered_map["Nama_SPG"].fillna("-").astype(str).unique().tolist())
+            cat_to_idx = {cat: idx % len(point_palette_rgba) for idx, cat in enumerate(categories)}
+            df_filtered_map["_color_idx"] = df_filtered_map["Nama_SPG"].fillna("-").astype(str).map(cat_to_idx)
+            df_filtered_map["Titik_Color"] = df_filtered_map["_color_idx"].apply(lambda i: point_palette_rgba[i])
+        else:
+            categories = ["Semua Titik"]
+            cat_to_idx = {"Semua Titik": 0}
+            df_filtered_map["_color_idx"] = 0
+            df_filtered_map["Titik_Color"] = [point_palette_rgba[0]] * len(df_filtered_map)
+
+        koordinat_rute = df_filtered_map[["Longitude", "Latitude"]].values.tolist()
+        center_lat = float(df_filtered_map["Latitude"].mean())
+        center_lon = float(df_filtered_map["Longitude"].mean())
+
+        if len(koordinat_rute) >= 2:
             layers_list.append(
                 pdk.Layer(
-                    "GeoJsonLayer",
-                    data={"type": "FeatureCollection", "features": features_gabungan},
-                    stroked=True,
-                    filled=True,
-                    get_fill_color="properties.fill_color",
-                    get_line_color="properties.line_color",
-                    get_line_width=3,
-                    line_width_min_pixels=2,
-                    pickable=True,
-                    auto_highlight=True,
-                )
-            )
-        elif kecamatan_peta_terpilih:
-            st.warning(
-                "⚠️ File GeoJSON untuk kecamatan terpilih tidak ditemukan atau kosong di folder `geojson_by_kecamatan/`."
-            )
-
-        if not df_filtered_map.empty:
-            df_filtered_map = df_filtered_map.sort_values(
-                by=["Waktu_Dt", "Waktu"], ascending=[True, True], na_position="last"
-            ).reset_index(drop=True)
-
-            if pilih_tgl == "Semua Tanggal" and df_filtered_map["Tanggal"].nunique(dropna=True) > 1:
-                df_filtered_map["Urutan"] = df_filtered_map.groupby("Tanggal", dropna=False).cumcount() + 1
-            else:
-                df_filtered_map["Urutan"] = df_filtered_map.index + 1
-
-            df_filtered_map["Jam_Label"] = df_filtered_map["Waktu_Dt"].dt.strftime("%H:%M").fillna("-")
-            df_filtered_map["Warkop_Label"] = df_filtered_map["Warkop_LKK"].fillna("-").astype(str)
-            df_filtered_map["Indikator_Titik"] = (
-                "#" + df_filtered_map["Urutan"].astype(str)
-                + " (" + df_filtered_map["Jam_Label"] + ") - "
-                + df_filtered_map["Warkop_Label"]
-            )
-            _lat_str = df_filtered_map["Latitude"].map(lambda x: f"{x:.6f}")
-            _lon_str = df_filtered_map["Longitude"].map(lambda x: f"{x:.6f}")
-            df_filtered_map["Koordinat_Str"] = _lat_str + ", " + _lon_str
-            df_filtered_map["Link_Google_Maps"] = (
-                "https://www.google.com/maps/search/?api=1&query=" + _lat_str + "," + _lon_str
-            )
-
-            point_palette_rgba = [
-                [234, 88, 12, 235],
-                [37, 99, 235, 235],
-                [22, 163, 74, 235],
-                [147, 51, 234, 235],
-                [219, 39, 119, 235],
-                [13, 148, 136, 235],
-                [202, 138, 4, 235],
-                [71, 85, 105, 235],
-            ]
-            point_palette_hex = [
-                "#EA580C", "#2563EB", "#16A34A", "#9333EA",
-                "#DB2777", "#0D9488", "#CA8A04", "#475569",
-            ]
-
-            if mode_warna_titik == "Per Tanggal":
-                categories = sorted(df_filtered_map["Tanggal"].fillna("-").astype(str).unique().tolist())
-                cat_to_idx = {cat: idx % len(point_palette_rgba) for idx, cat in enumerate(categories)}
-                df_filtered_map["_color_idx"] = df_filtered_map["Tanggal"].fillna("-").astype(str).map(cat_to_idx)
-                df_filtered_map["Titik_Color"] = df_filtered_map["_color_idx"].apply(lambda i: point_palette_rgba[i])
-            elif mode_warna_titik == "Per Nama SPG":
-                categories = sorted(df_filtered_map["Nama_SPG"].fillna("-").astype(str).unique().tolist())
-                cat_to_idx = {cat: idx % len(point_palette_rgba) for idx, cat in enumerate(categories)}
-                df_filtered_map["_color_idx"] = df_filtered_map["Nama_SPG"].fillna("-").astype(str).map(cat_to_idx)
-                df_filtered_map["Titik_Color"] = df_filtered_map["_color_idx"].apply(lambda i: point_palette_rgba[i])
-            else:
-                categories = ["Semua Titik"]
-                cat_to_idx = {"Semua Titik": 0}
-                df_filtered_map["_color_idx"] = 0
-                df_filtered_map["Titik_Color"] = [point_palette_rgba[0]] * len(df_filtered_map)
-
-            koordinat_rute = df_filtered_map[["Longitude", "Latitude"]].values.tolist()
-            center_lat = float(df_filtered_map["Latitude"].mean())
-            center_lon = float(df_filtered_map["Longitude"].mean())
-
-            if len(koordinat_rute) >= 2:
-                path_layer = pdk.Layer(
                     "PathLayer",
                     data=[
                         {
@@ -3610,9 +3734,10 @@ def render_admin_map():
                     get_width=6,
                     pickable=True,
                 )
-                layers_list.append(path_layer)
+            )
 
-            scatter_layer = pdk.Layer(
+        layers_list.append(
+            pdk.Layer(
                 "ScatterplotLayer",
                 data=df_filtered_map,
                 get_position=["Longitude", "Latitude"],
@@ -3622,10 +3747,11 @@ def render_admin_map():
                 get_radius=75,
                 pickable=True,
             )
-            layers_list.append(scatter_layer)
+        )
 
-            if tampilkan_label:
-                text_layer = pdk.Layer(
+        if tampilkan_label:
+            layers_list.append(
+                pdk.Layer(
                     "TextLayer",
                     data=df_filtered_map,
                     get_position=["Longitude", "Latitude"],
@@ -3637,96 +3763,96 @@ def render_admin_map():
                     get_pixel_offset=[0, -18],
                     pickable=False,
                 )
-                layers_list.append(text_layer)
-
-            view_state = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=12, pitch=30)
-            deck_map = pdk.Deck(
-                layers=layers_list,
-                initial_view_state=view_state,
-                tooltip={
-                    "html": (
-                        "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
-                        "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
-                        "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
-                        "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
-                        "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
-                        "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
-                        "<b>Koordinat:</b> {Koordinat_Str}<br/>"
-                        "<b>Waktu Lengkap:</b> {Waktu}"
-                    ),
-                    "style": {"backgroundColor": "#0F172A", "color": "white"},
-                },
             )
-            st.pydeck_chart(deck_map)
 
-            if mode_warna_titik != "Seragam (Oranye)" and categories:
-                legend_items = []
-                for cat in categories:
-                    hex_col = point_palette_hex[cat_to_idx[cat]]
-                    legend_items.append(
-                        f"<span style='display:inline-flex;align-items:center;gap:6px;margin-right:14px;margin-bottom:4px;'>"
-                        f"<span style='width:12px;height:12px;border-radius:50%;background:{hex_col};display:inline-block;border:1px solid #fff;'></span>"
-                        f"<span>{cat}</span></span>"
-                    )
-                st.markdown(
-                    f"<div style='font-size:0.85rem;margin-top:4px;margin-bottom:10px;'><b>Legenda ({mode_warna_titik}):</b> {''.join(legend_items)}</div>",
-                    unsafe_allow_html=True,
-                )
+        view_state = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=12, pitch=30)
 
-            st.markdown("#### 🔗 Buka Titik di Google Maps")
-            option_map = {
-                f"#{row['Urutan']} | {row['Tanggal']} {row['Jam_Label']} | {row['Warkop_LKK']} ({row['Koordinat_Str']})": row["Link_Google_Maps"]
-                for _, row in df_filtered_map.iterrows()
-            }
-            col_pick_gmap, col_btn_gmap = st.columns([0.65, 0.35])
-            with col_pick_gmap:
-                selected_point_label = st.selectbox(
-                    "Pilih titik kunjungan",
-                    options=list(option_map.keys()),
-                    key="peta_pilih_titik_gmap",
-                )
-            with col_btn_gmap:
-                st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-                st.link_button(
-                    "📍 Buka Google Maps",
-                    url=option_map[selected_point_label],
-                    use_container_width=True,
-                )
-
-            st.markdown("#### 🧭 Urutan Titik Kunjungan Terfilter")
-            df_urutan_view = df_filtered_map[
-                [
-                    "Urutan",
-                    "Tanggal",
-                    "Jam_Label",
-                    "Promotor",
-                    "Nama_SPG",
-                    "Kota_Kab",
-                    "Kecamatan",
-                    "Warkop_LKK",
-                    "Brand_Rokok",
-                    "Jumlah_Bungkus",
-                    "Koordinat_Str",
-                    "Link_Google_Maps",
-                ]
-            ].rename(columns={"Jam_Label": "Jam", "Koordinat_Str": "Koordinat"})
-            render_toggleable_dataframe(
-                format_sales_table(df_urutan_view),
-                state_key="view_tbl_map_urutan_kunjungan",
-                title="Tabel Urutan Kunjungan & Koordinat",
+        st.markdown("#### 🔗 Buka Titik di Google Maps")
+        option_map = {
+            f"#{row['Urutan']} | {row['Tanggal']} {row['Jam_Label']} | {row['Warkop_LKK']} ({row['Koordinat_Str']})": row["Link_Google_Maps"]
+            for _, row in df_filtered_map.iterrows()
+        }
+        col_pick_gmap, col_btn_gmap = st.columns([0.65, 0.35])
+        with col_pick_gmap:
+            selected_point_label = st.selectbox(
+                "Pilih titik kunjungan",
+                options=list(option_map.keys()),
+                key="peta_pilih_titik_gmap",
+            )
+        with col_btn_gmap:
+            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            st.link_button(
+                "📍 Buka Google Maps",
+                url=option_map[selected_point_label],
                 use_container_width=True,
-                hide_index=True,
-                column_config={
-                    "Link_Google_Maps": st.column_config.LinkColumn(
-                        "Google Maps",
-                        display_text="Buka Maps 📍",
-                    )
-                },
             )
-        else:
-            st.warning("Tidak ada data koordinat yang cocok dengan filter yang dipilih.")
+
+        st.markdown("#### 🧭 Urutan Titik Kunjungan Terfilter")
+        df_urutan_view = df_filtered_map[
+            [
+                "Urutan",
+                "Tanggal",
+                "Jam_Label",
+                "Promotor",
+                "Nama_SPG",
+                "Kota_Kab",
+                "Kecamatan",
+                "Warkop_LKK",
+                "Brand_Rokok",
+                "Jumlah_Bungkus",
+                "Koordinat_Str",
+                "Link_Google_Maps",
+            ]
+        ].rename(columns={"Jam_Label": "Jam", "Koordinat_Str": "Koordinat"})
+        render_toggleable_dataframe(
+            format_sales_table(df_urutan_view),
+            state_key="view_tbl_map_urutan_kunjungan",
+            title="Tabel Urutan Kunjungan & Koordinat",
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Link_Google_Maps": st.column_config.LinkColumn(
+                    "Google Maps",
+                    display_text="Buka Maps 📍",
+                )
+            },
+        )
+    elif not df_warkop_titik.empty:
+        # Tidak ada data penjualan, tapi ada titik warkop → tetap render peta
+        center_lat = float(df_warkop_titik["Latitude"].mean())
+        center_lon = float(df_warkop_titik["Longitude"].mean())
+        view_state = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=11, pitch=0)
+        st.info("Belum ada data kunjungan pada filter ini. Peta menampilkan titik warkop saja.")
+
+    # ============================================================
+    # RENDER PETA (selalu, selama ada layer)
+    # ============================================================
+    if layers_list and view_state is not None:
+        tooltip_html = (
+            "<b>{Nama}</b><br/>{Alamat}<br/>Sektor: {Sektor}"
+            if df_filtered_map.empty
+            else (
+                "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
+                "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
+                "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
+                "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
+                "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
+                "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
+                "<b>Koordinat:</b> {Koordinat_Str}<br/>"
+                "<b>Waktu Lengkap:</b> {Waktu}"
+            )
+        )
+        deck_map = pdk.Deck(
+            layers=layers_list,
+            initial_view_state=view_state,
+            tooltip={
+                "html": tooltip_html,
+                "style": {"backgroundColor": "#0F172A", "color": "white"},
+            },
+        )
+        st.pydeck_chart(deck_map)
     else:
-        st.info("Belum ada data koordinat GPS yang terekam pada sistem.")
+        st.warning("Tidak ada layer yang bisa ditampilkan pada peta.")
 
     st.markdown("---")
     if st.button("⬅️ Kembali ke Dashboard"):
