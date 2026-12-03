@@ -2956,20 +2956,79 @@ def render_admin_dashboard():
                     "yang dipilih."
                 )
             else:
+                import altair as alt
+
+                chart_sales = sales[
+                    ["Tanggal_Date", "Brand_Rokok", "Jumlah_Bungkus"]
+                ].copy()
+                chart_sales["Brand_Rokok"] = (
+                    chart_sales["Brand_Rokok"].fillna("").astype(str).str.strip()
+                )
+                missing_brand = chart_sales["Brand_Rokok"].str.casefold().isin(
+                    {"", "-", "nan", "none"}
+                )
+                chart_sales.loc[missing_brand, "Brand_Rokok"] = "(Tidak Diisi)"
+                chart_sales["Jumlah_Bungkus"] = pd.to_numeric(
+                    chart_sales["Jumlah_Bungkus"], errors="coerce"
+                ).fillna(0)
                 chart = (
-                    sales.groupby(
+                    chart_sales.groupby(
                         ["Tanggal_Date", "Brand_Rokok"],
                         as_index=False,
+                        dropna=False,
                     )["Jumlah_Bungkus"]
                     .sum()
-                    .sort_values("Tanggal_Date")
+                    .sort_values(["Tanggal_Date", "Brand_Rokok"])
                 )
-                st.bar_chart(
-                    chart,
-                    x="Tanggal_Date",
-                    y="Jumlah_Bungkus",
-                    color="Brand_Rokok",
-                    stack=False,
+                chart["Tanggal"] = chart["Tanggal_Date"].map(
+                    lambda value: value.strftime("%d-%m-%Y")
+                )
+                date_order = (
+                    chart[["Tanggal_Date", "Tanggal"]]
+                    .drop_duplicates()
+                    .sort_values("Tanggal_Date")["Tanggal"]
+                    .tolist()
+                )
+                brand_order = sorted(
+                    chart["Brand_Rokok"].unique(),
+                    key=str.casefold,
+                )
+                sales_chart = (
+                    alt.Chart(chart)
+                    .mark_bar()
+                    .encode(
+                        x=alt.X(
+                            "Tanggal:N",
+                            title="Tanggal",
+                            sort=date_order,
+                            axis=alt.Axis(labelAngle=-45),
+                        ),
+                        xOffset=alt.XOffset(
+                            "Brand_Rokok:N",
+                            sort=brand_order,
+                        ),
+                        y=alt.Y(
+                            "Jumlah_Bungkus:Q",
+                            title="Jumlah Bungkus",
+                        ),
+                        color=alt.Color(
+                            "Brand_Rokok:N",
+                            title="Merek",
+                            sort=brand_order,
+                        ),
+                        tooltip=[
+                            alt.Tooltip("Tanggal:N", title="Tanggal"),
+                            alt.Tooltip("Brand_Rokok:N", title="Merek"),
+                            alt.Tooltip(
+                                "Jumlah_Bungkus:Q",
+                                title="Jumlah Bungkus",
+                                format=",",
+                            ),
+                        ],
+                    )
+                )
+                st.altair_chart(
+                    sales_chart,
                     use_container_width=True,
                 )
 
