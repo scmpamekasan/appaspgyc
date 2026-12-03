@@ -4394,8 +4394,45 @@ def _build_spg_date_range_leaderboard(
             return pd.DataFrame(), pd.DataFrame(
                 columns=["Minggu_Akhir", "SPG_Key", "Nama_SPG", "Jumlah_Shift"]
             )
+
+    period_sales = sales[sales["Tanggal"].between(start_date, end_date)].copy()
+    if selected_spg_keys is not None:
+        period_sales = period_sales[
+            period_sales["SPG_Key"].isin(selected_spg_keys)
+        ]
+    scheduled_shift_days = selected_days[["SPG_Key", "Tanggal"]].drop_duplicates()
+    period_sales = period_sales.merge(
+        scheduled_shift_days,
+        on=["SPG_Key", "Tanggal"],
+        how="inner",
+    )
+    today = (datetime.utcnow() + timedelta(hours=7)).date()
+    recorded_today_shifts = period_sales.loc[
+        period_sales["Tanggal"] == today,
+        ["SPG_Key", "Tanggal"],
+    ]
+    completed_shift_keys = pd.concat(
+        [
+            selected_days.loc[
+                selected_days["Tanggal"] < today,
+                ["SPG_Key", "Tanggal"],
+            ],
+            recorded_today_shifts,
+        ],
+        ignore_index=True,
+    ).drop_duplicates()
+    completed_days = selected_days.merge(
+        completed_shift_keys,
+        on=["SPG_Key", "Tanggal"],
+        how="inner",
+    )
+    if completed_days.empty:
+        return pd.DataFrame(), pd.DataFrame(
+            columns=["Minggu_Akhir", "SPG_Key", "Nama_SPG", "Jumlah_Shift"]
+        )
+
     weekly_shifts = (
-        selected_days.groupby(["Minggu_Akhir", "SPG_Key"], as_index=False)
+        completed_days.groupby(["Minggu_Akhir", "SPG_Key"], as_index=False)
         .agg(
             Nama_SPG=("Nama_SPG", "first"),
             Jumlah_Shift=("Tanggal", "nunique"),
@@ -4408,23 +4445,17 @@ def _build_spg_date_range_leaderboard(
             Minggu_Berjadwal=("Minggu_Akhir", "nunique"),
         )
     )
-    scheduled_days_count = selected_days.groupby("SPG_Key", as_index=False).agg(
+    scheduled_days_count = completed_days.groupby("SPG_Key", as_index=False).agg(
         Hari_Berjadwal=("Tanggal", "nunique")
     )
     scheduled_weeks = scheduled_weeks.merge(
         scheduled_days_count, on="SPG_Key", how="left"
     )
-    scheduled_targets = selected_days.groupby("SPG_Key", as_index=False).agg(
+    scheduled_targets = completed_days.groupby("SPG_Key", as_index=False).agg(
         Target_SPG=("Target_SPG", "sum")
     )
-    period_sales = sales[sales["Tanggal"].between(start_date, end_date)].copy()
-    if selected_spg_keys is not None:
-        period_sales = period_sales[
-            period_sales["SPG_Key"].isin(selected_spg_keys)
-        ]
-    scheduled_shift_days = selected_days[["SPG_Key", "Tanggal"]].drop_duplicates()
     period_sales = period_sales.merge(
-        scheduled_shift_days,
+        completed_shift_keys,
         on=["SPG_Key", "Tanggal"],
         how="inner",
     )
@@ -4578,9 +4609,10 @@ def render_admin_spg_leaderboard():
     st.markdown("## 🏆 Leaderboard SPG")
     st.caption(
         "Pencapaian dihitung dari total bungkus terjual ÷ total target SPG "
-        "seluruh jadwal dalam rentang tanggal yang dipilih. Penjualan hanya "
-        "dihitung pada tanggal SPG memiliki jadwal. Target grup merek yang sama "
-        "dihitung satu kali per SPG per shift."
+        "pada shift yang sudah berjalan dalam rentang tanggal. Jadwal sebelum "
+        "hari ini dihitung; shift hari ini masuk setelah ada data penjualan; "
+        "jadwal mendatang tidak dihitung. Target grup merek yang sama dihitung "
+        "satu kali per SPG per shift."
     )
 
     sales = load_database()
@@ -4654,7 +4686,10 @@ def render_admin_spg_leaderboard():
         if selected_start == today and selected_end == today:
             st.info("Belum ada data untuk hari ini.")
         else:
-            st.info("Tidak ada jadwal shift SPG pada rentang tanggal yang dipilih.")
+            st.info(
+                "Belum ada shift yang berjalan atau tercatat pada rentang tanggal "
+                "yang dipilih. Jadwal mendatang tidak dihitung."
+            )
     else:
         st.markdown("### 🏆 Peringkat SPG")
         _render_spg_leaderboard_podium(ranking)
@@ -4699,9 +4734,10 @@ def render_admin_spg_leaderboard():
         st.markdown("### Daftar Lengkap Penilaian SPG")
         st.caption(
             "Pencapaian = total bungkus terjual ÷ total target SPG pada rentang "
-            "tanggal terpilih. Semua target terjadwal ikut dihitung, termasuk "
-            "grup brand tanpa penjualan; target grup yang sama tidak digandakan "
-            "dalam satu shift, dan penjualan tanpa jadwal SPG tidak dihitung."
+            "tanggal terpilih. Jadwal mendatang dikecualikan; target shift hari "
+            "ini dihitung jika sudah ada data penjualan. Grup brand terjadwal "
+            "tetap dihitung meski tanpa penjualan, tetapi tidak digandakan dalam "
+            "satu shift."
         )
         complete_ranking = ranking[
             [
