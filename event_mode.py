@@ -2758,36 +2758,103 @@ def render_event_page(
 
         balances = team_stock_balances(team, event)
         items = _items_by_sku(event)
+        parent_team = team
         if team.get("channel") == "mobile":
-            st.markdown("#### Stok tersedia per SPG")
-            spg_inventory_rows = []
-            for member, record in _spg_records(team).items():
-                member_balances = team_stock_balances(record, event)
-                for sku, item in items.items():
-                    spg_inventory_rows.append(
-                        {
-                            "SPG": member,
-                            "Produk": item["name"],
-                            "Sisa": member_balances.get(sku, 0),
-                        }
-                    )
-            st.dataframe(
-                pd.DataFrame(spg_inventory_rows),
-                hide_index=True,
-                use_container_width=True,
-            )
-            unallocated_stock = _unallocated_team_stock(team, event)
-            st.caption(
-                "Stok team yang belum dibagikan: "
-                + (
-                    "; ".join(
-                        f"{items.get(sku, {}).get('name', sku)} {quantity}"
-                        for sku, quantity in sorted(unallocated_stock.items())
-                        if quantity
-                    )
-                    or "tidak ada"
+            inventory_column, allocation_column = st.columns(2)
+            spg_records = _spg_records(parent_team)
+            with inventory_column:
+                st.markdown("#### Stok tersedia per SPG")
+                spg_inventory_rows = []
+                for member, record in spg_records.items():
+                    member_balances = team_stock_balances(record, event)
+                    for sku, item in items.items():
+                        spg_inventory_rows.append(
+                            {
+                                "SPG": member,
+                                "Produk": item["name"],
+                                "Sisa": member_balances.get(sku, 0),
+                            }
+                        )
+                st.dataframe(
+                    pd.DataFrame(spg_inventory_rows),
+                    hide_index=True,
+                    use_container_width=True,
                 )
-            )
+                unallocated_stock = _unallocated_team_stock(parent_team, event)
+                st.caption(
+                    "Stok team yang belum dibagikan: "
+                    + (
+                        "; ".join(
+                            f"{items.get(sku, {}).get('name', sku)} {quantity}"
+                            for sku, quantity in sorted(unallocated_stock.items())
+                            if quantity
+                        )
+                        or "tidak ada"
+                    )
+                )
+            with allocation_column:
+                st.markdown("#### Pembagian stok dan bon ke SPG")
+                available_for_allocation = _unallocated_team_stock(
+                    parent_team, event
+                )
+                available_float = _unallocated_team_cash_float(parent_team)
+                st.caption(
+                    "Stok dan bon hanya dapat dibagikan dari jumlah yang sudah "
+                    "disetujui admin. "
+                    f"Bon team yang belum dibagikan: "
+                    f"{_format_money(available_float)}."
+                )
+                with st.form(
+                    f"team_spg_allocation_{event['id']}_{parent_team['id']}"
+                ):
+                    stock_allocations = {}
+                    cash_allocations = {}
+                    for member in spg_records:
+                        st.markdown(f"**{member}**")
+                        member_stock = {}
+                        for sku, item in items.items():
+                            widget_key = (
+                                f"spg_stock_allocation_{event['id']}_"
+                                f"{parent_team['id']}_{member}_{sku}"
+                            )
+                            member_stock[sku] = st.number_input(
+                                f"{item['name']} (stok team belum dibagikan "
+                                f"{available_for_allocation.get(sku, 0)})",
+                                min_value=0,
+                                max_value=max(
+                                    available_for_allocation.get(sku, 0),
+                                    int(st.session_state.get(widget_key, 0)),
+                                ),
+                                step=1,
+                                key=widget_key,
+                            )
+                        stock_allocations[member] = member_stock
+                        cash_allocations[member] = st.number_input(
+                            f"Bon kembalian {member} (Rp)",
+                            min_value=0,
+                            step=10000,
+                            key=(
+                                f"spg_cash_allocation_{event['id']}_"
+                                f"{parent_team['id']}_{member}"
+                            ),
+                        )
+                    submit_allocation = st.form_submit_button(
+                        "Simpan pembagian ke SPG",
+                        type="primary",
+                    )
+                if submit_allocation:
+                    try:
+                        allocate_team_resources_to_spgs(
+                            event,
+                            parent_team,
+                            stock_allocations,
+                            cash_allocations,
+                        )
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        if _persist_event(store, backup_callback, data_path):
+                            st.rerun()
         else:
             st.markdown("#### Stok yang tersedia pada team")
             st.dataframe(
@@ -3068,69 +3135,7 @@ def render_event_page(
                             )
                             st.rerun()
 
-        parent_team = team
         if parent_team.get("channel") == "mobile":
-            spg_records = _spg_records(parent_team)
-            st.markdown("#### Pembagian stok dan bon ke SPG")
-            available_for_allocation = _unallocated_team_stock(
-                parent_team, event
-            )
-            available_float = _unallocated_team_cash_float(parent_team)
-            st.caption(
-                "Stok dan bon hanya dapat dibagikan dari jumlah yang sudah "
-                "disetujui admin. "
-                f"Bon team yang belum dibagikan: {_format_money(available_float)}."
-            )
-            with st.form(f"team_spg_allocation_{event['id']}_{parent_team['id']}"):
-                stock_allocations = {}
-                cash_allocations = {}
-                for member in spg_records:
-                    st.markdown(f"**{member}**")
-                    member_stock = {}
-                    for sku, item in items.items():
-                        widget_key = (
-                            f"spg_stock_allocation_{event['id']}_"
-                            f"{parent_team['id']}_{member}_{sku}"
-                        )
-                        member_stock[sku] = st.number_input(
-                            f"{item['name']} (stok team belum dibagikan "
-                            f"{available_for_allocation.get(sku, 0)})",
-                            min_value=0,
-                            max_value=max(
-                                available_for_allocation.get(sku, 0),
-                                int(st.session_state.get(widget_key, 0)),
-                            ),
-                            step=1,
-                            key=widget_key,
-                        )
-                    stock_allocations[member] = member_stock
-                    cash_allocations[member] = st.number_input(
-                        f"Bon kembalian {member} (Rp)",
-                        min_value=0,
-                        step=10000,
-                        key=(
-                            f"spg_cash_allocation_{event['id']}_"
-                            f"{parent_team['id']}_{member}"
-                        ),
-                    )
-                submit_allocation = st.form_submit_button(
-                    "Simpan pembagian ke SPG",
-                    type="primary",
-                )
-            if submit_allocation:
-                try:
-                    allocate_team_resources_to_spgs(
-                        event,
-                        parent_team,
-                        stock_allocations,
-                        cash_allocations,
-                    )
-                except ValueError as exc:
-                    st.error(str(exc))
-                else:
-                    if _persist_event(store, backup_callback, data_path):
-                        st.rerun()
-
             selected_member = st.selectbox(
                 "Laporan untuk SPG",
                 list(spg_records),
@@ -3206,20 +3211,29 @@ def render_event_page(
 
             st.markdown("##### Sisa stok rokok")
             closing_stock = {}
-            for sku, item in team_brands.items():
-                default_stock = int(
-                    closing_report.get("closing_stock", {}).get(
-                        sku, available_stock.get(sku, 0)
+            closing_columns = (
+                st.columns(2)
+                if team.get("channel") == "mobile"
+                else [st.container()]
+            )
+            for index, (sku, item) in enumerate(team_brands.items()):
+                with closing_columns[index % len(closing_columns)]:
+                    default_stock = int(
+                        closing_report.get("closing_stock", {}).get(
+                            sku, available_stock.get(sku, 0)
+                        )
                     )
-                )
-                closing_stock[sku] = st.number_input(
-                    f"{item['name']} (stok awal laporan: {available_stock.get(sku, 0)})",
-                    min_value=0,
-                    max_value=max(available_stock.get(sku, 0), 0),
-                    value=min(default_stock, max(available_stock.get(sku, 0), 0)),
-                    step=1,
-                    key=f"closing_{event['id']}_{team['id']}_{sku}",
-                )
+                    closing_stock[sku] = st.number_input(
+                        f"{item['name']} (stok awal laporan: "
+                        f"{available_stock.get(sku, 0)})",
+                        min_value=0,
+                        max_value=max(available_stock.get(sku, 0), 0),
+                        value=min(
+                            default_stock, max(available_stock.get(sku, 0), 0)
+                        ),
+                        step=1,
+                        key=f"closing_{event['id']}_{team['id']}_{sku}",
+                    )
 
             bundle_quantities = {}
             if team.get("channel") == "booth":
