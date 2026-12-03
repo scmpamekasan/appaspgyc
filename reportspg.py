@@ -4708,6 +4708,7 @@ def render_admin_spg_leaderboard():
     sales = load_admin_dashboard_sales()
     if not sales.empty:
         sales["Nama_SPG"] = sales["_Nama_SPG_Clean"]
+        sales["Tanggal"] = sales["Tanggal_Date"]
         harga_map = load_harga_konsumen()
         sales["Harga_Konsumen"] = sales["Brand_Rokok"].apply(
             lambda brand: get_harga_konsumen_brand(brand, harga_map)
