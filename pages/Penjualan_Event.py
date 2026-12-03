@@ -41,7 +41,9 @@ def _load_brand_options() -> list[str]:
         st.warning(f"Master brand tidak dapat dibaca: {exc}")
         return []
     if not isinstance(brands, list):
-        st.warning("Format master brand tidak valid; brand dapat dimasukkan manual.")
+        st.warning(
+            "Format master brand tidak valid; pilihan brand Event tidak tersedia."
+        )
         return []
     return [str(brand).strip() for brand in brands if str(brand).strip()]
 

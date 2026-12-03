@@ -8,7 +8,9 @@ from event_mode import (
     _pin_hash,
     _reported_payments,
     _team_issued_stock_breakdown,
+    delete_pending_team_request,
     request_team_cash_float,
+    request_team_distribution,
     request_team_stock,
     resolve_team_request,
     build_team_sales_report,
@@ -18,6 +20,7 @@ from event_mode import (
     reset_event_data,
     save_event_store,
     team_stock_balances,
+    update_pending_team_distribution,
 )
 
 
@@ -82,8 +85,18 @@ class EventModeTests(unittest.TestCase):
     def test_team_stock_breakdown_includes_initial_and_additional_issues(self):
         team = {
             "stock_issues": [
-                {"sku": "brand:Rokok A", "quantity": 10},
-                {"sku": "brand:Rokok A", "quantity": 3},
+                {
+                    "sku": "brand:Rokok A",
+                    "quantity": 10,
+                    "kind": "initial",
+                    "request_id": "initial-request",
+                },
+                {
+                    "sku": "brand:Rokok A",
+                    "quantity": 3,
+                    "kind": "topup",
+                    "request_id": "restock-request",
+                },
                 {
                     "sku": "merchandise:Tumbler",
                     "quantity": 2,
@@ -96,6 +109,109 @@ class EventModeTests(unittest.TestCase):
             _team_issued_stock_breakdown(team),
             {"brand:Rokok A": (10, 3), "merchandise:Tumbler": (0, 2)},
         )
+
+    def test_team_stock_and_float_request_waits_for_admin_approval(self):
+        event = {
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 20}],
+            "merchandise": [{"name": "Tumbler", "opening_stock": 10}],
+            "coaching_issues": [],
+            "teams": [],
+        }
+        team = {
+            "id": "team-1",
+            "name": "Mobile A",
+            "stock_issues": [],
+            "stock_returned": {},
+            "stock_returned_current": {},
+            "cash_float_issues": [],
+            "sales": [],
+            "sales_reports": [],
+            "settlement": None,
+        }
+        event["teams"].append(team)
+
+        request = request_team_distribution(
+            event,
+            team,
+            {"brand:Rokok A": 10, "merchandise:Tumbler": 3},
+            50000,
+            "Stok dan bon awal",
+        )
+        self.assertEqual(request["status"], "pending")
+        self.assertEqual(team["stock_issues"], [])
+        self.assertEqual(team["cash_float_issues"], [])
+        self.assertEqual(
+            central_stock_balances(event),
+            {"brand:Rokok A": 20, "merchandise:Tumbler": 10},
+        )
+
+        resolve_team_request(event, team, request["id"], approve=True)
+        self.assertEqual(request["status"], "approved")
+        self.assertEqual(team_stock_balances(team, event)["brand:Rokok A"], 10)
+        self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 10)
+        self.assertEqual(team["stock_issues"][0]["kind"], "initial")
+        self.assertEqual(team["cash_float_issues"][0]["kind"], "initial")
+
+        topup_request = request_team_distribution(
+            event, team, {"brand:Rokok A": 2}, 10000
+        )
+        resolve_team_request(event, team, topup_request["id"], approve=True)
+        topup_issue = next(
+            issue
+            for issue in team["stock_issues"]
+            if issue["request_id"] == topup_request["id"]
+        )
+        self.assertEqual(topup_issue["kind"], "topup")
+        self.assertEqual(team["cash_float_issues"][1]["kind"], "topup")
+        self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 8)
+
+    def test_pending_team_distribution_request_can_be_edited_or_deleted(self):
+        team = {
+            "requests": [],
+            "stock_issues": [],
+            "cash_float_issues": [],
+        }
+        event = {
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 20}],
+            "merchandise": [],
+        }
+        request = request_team_distribution(
+            event, team, {"brand:Rokok A": 4}, 25000
+        )
+        update_pending_team_distribution(
+            event, team, request["id"], {"brand:Rokok A": 3}, 30000
+        )
+        self.assertEqual(request["items"], {"brand:Rokok A": 3})
+        self.assertEqual(request["cash_float_amount"], 30000)
+
+        delete_pending_team_request(team, request["id"])
+        self.assertEqual(team["requests"], [])
+
+    def test_approval_rejects_insufficient_stock_without_issuing_cash(self):
+        team = {
+            "requests": [],
+            "stock_issues": [],
+            "stock_returned": {},
+            "cash_float_issues": [],
+            "settlement": None,
+        }
+        event = {
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 5}],
+            "merchandise": [],
+            "coaching_issues": [],
+            "teams": [team],
+        }
+        request = request_team_distribution(
+            event, team, {"brand:Rokok A": 6}, 50000
+        )
+
+        with self.assertRaisesRegex(ValueError, "Stok gudang tidak cukup"):
+            resolve_team_request(event, team, request["id"], approve=True)
+
+        self.assertEqual(request["status"], "pending")
+        self.assertEqual(team["stock_issues"], [])
+        self.assertEqual(team["cash_float_issues"], [])
+        self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 5)
 
     def test_reset_event_data_preserves_identity_and_clears_event_contents(self):
         event = {

@@ -100,15 +100,17 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 1. Navigasi Streamlit menampilkan **SPG Reguler** dan **Penjualan Event**; sidebar
    dimulai dalam keadaan tertutup. Halaman Event terpisah dari `reportspg.py` dan
    dari login/penjualan SPG reguler.
-2. Admin masuk dengan password admin, membuat event, mengatur harga mobile per
-   brand, stok gudang, merchandise, paket bundling booth, dua anggota tiap team,
-   PIN, dan bon kembalian awal.
-3. Admin menetapkan stok awal secara terpisah untuk setiap team; brand dan jumlah
-   yang dibawa tiap team dapat berbeda. Admin juga mencatat top-up bon dan rokok
-   pembinaan sebagai pengeluaran non-penjualan dari stok gudang.
-4. Team Event masuk menggunakan PIN team. Jika kekurangan, team mengirim permintaan
-   tambahan stok dan/atau bon beserta alasannya; admin menyetujui atau menolak.
-   Stok gudang hanya berkurang dan bon baru tercatat setelah permintaan disetujui.
+2. Admin masuk dengan password admin dan membuat event dengan memilih brand dari
+   master rokok. Pada tab **Konfigurasi**, admin memilih brand dari daftar, mengatur
+   harga mobile dan stok awal gudang, lalu menambahkan merchandise dan paket Booth.
+3. Pada tab **Team & stok**, admin mendaftarkan nama team, anggota, dan PIN.
+   Pengaturan stok awal event tetap dilakukan admin pada **Konfigurasi**. Admin juga
+   mencatat rokok pembinaan sebagai pengeluaran non-penjualan dari stok gudang.
+4. Team Event masuk menggunakan PIN, lalu mengajukan stok awal per item dan/atau bon
+   uang kembalian awal. Pengajuan tampil sebagai menunggu persetujuan; team dapat
+   mengedit atau menghapusnya selama belum diproses admin. Admin menyetujui atau
+   menolak; stok gudang baru berkurang dan bon baru tercatat setelah disetujui.
+   Pengajuan stok dan bon tambahan berjalan dengan alur persetujuan yang sama.
 5. Di akhir penjualan, SPG Mobile memasukkan stok akhir per brand. Booth memasukkan
    stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung omzet
    memakai harga paket. Team lalu memasukkan total QRIS; sistem menampilkan total
