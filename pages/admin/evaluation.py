@@ -333,8 +333,8 @@ def _integrity_gps_kosong(df_sales: pd.DataFrame) -> pd.DataFrame:
 
 
 def _integrity_entry_luar_jam(df_sales: pd.DataFrame,
-                              jam_mulai: int = 6,
-                              jam_selesai: int = 21) -> pd.DataFrame:
+                              jam_mulai: int = 5,
+                              jam_selesai: int = 24) -> pd.DataFrame:
     if df_sales is None or df_sales.empty:
         return pd.DataFrame()
     work = df_sales.dropna(subset=["Waktu_Dt"]).copy()
@@ -531,7 +531,7 @@ def render_data_integrity_report(df_sales: pd.DataFrame, start_date, end_date) -
         )
 
     # 2. Entry luar jam
-    st.markdown("#### 2️⃣ Entry di Luar Jam Kerja (06:00–21:00)")
+    st.markdown("#### 2️⃣ Entry di Luar Jam Kerja (05:00–24:00)")
     df_jam = _integrity_entry_luar_jam(df_sales)
     if df_jam.empty:
         st.success("✅ Semua entry dalam jam wajar.")
