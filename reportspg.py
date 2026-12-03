@@ -2969,6 +2969,7 @@ def render_admin_dashboard():
                     x="Tanggal_Date",
                     y="Jumlah_Bungkus",
                     color="Brand_Rokok",
+                    stack=False,
                     use_container_width=True,
                 )
 
