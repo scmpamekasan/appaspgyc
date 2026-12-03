@@ -101,20 +101,22 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    dimulai dalam keadaan tertutup. Halaman Event terpisah dari `reportspg.py` dan
    dari login/penjualan SPG reguler.
 2. Admin masuk dengan password admin, membuat event, mengatur harga mobile per
-   brand, stok awal, merchandise, paket bundling booth, dua anggota tiap team, PIN,
-   dan bon kembalian awal.
-3. Admin mendistribusikan stok ke team, mencatat top-up bon, serta mencatat rokok
+   brand, stok gudang, merchandise, paket bundling booth, dua anggota tiap team,
+   PIN, dan bon kembalian awal.
+3. Admin menetapkan stok awal secara terpisah untuk setiap team; brand dan jumlah
+   yang dibawa tiap team dapat berbeda. Admin juga mencatat top-up bon dan rokok
    pembinaan sebagai pengeluaran non-penjualan dari stok gudang.
 4. Team Event masuk menggunakan PIN team. Jika kekurangan, team mengirim permintaan
    tambahan stok dan/atau bon beserta alasannya; admin menyetujui atau menolak.
    Stok gudang hanya berkurang dan bon baru tercatat setelah permintaan disetujui.
-5. SPG Mobile mencatat jumlah rokok terjual per brand; Booth mencatat paket bundling.
-   Kuantitas dicatat terpisah untuk tunai dan QRIS, tanpa data konsumen dan tanpa
-   validasi jadwal/geotag reguler.
-6. Admin memasukkan setoran tunai/QRIS, bon yang kembali, dan stok sisa yang
-   dikembalikan. Sistem menampilkan selisih terhadap hasil penjualan dan bon.
-   Event hanya dapat ditutup setelah semua team menyimpan rekonsiliasi dan semua
-   permintaan tambahan sudah diproses.
+5. Di akhir penjualan, SPG Mobile memasukkan stok akhir per brand serta total uang
+   tunai dan nominal QRIS. Booth memasukkan stok akhir per rokok dan jumlah paket
+   terjual per jenis; sistem menghitung omzet memakai harga paket. Tidak perlu
+   mencatat transaksi satu per satu.
+6. Sistem menghitung jumlah rokok terjual dari stok awal dan stok akhir, lalu
+   membandingkan omzet terhitung dengan total tunai+QRIS. Admin memeriksa setoran,
+   bon kembali, dan stok sisa yang dikembalikan. Event hanya dapat ditutup setelah
+   semua team melaporkan dan semua permintaan tambahan diproses.
 7. Setiap perubahan Event disimpan lokal dan otomatis dicadangkan sebagai snapshot
    ke tabel khusus Supabase `public.app_event_backups`. Admin perlu membuat tabel
    tersebut satu kali melalui SQL yang ditampilkan pada halaman Admin Event. Jika

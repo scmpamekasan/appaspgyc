@@ -3,11 +3,14 @@ import unittest
 from pathlib import Path
 
 from event_mode import (
+    _expected_total_sales,
     _expected_sales,
     _pin_hash,
+    _reported_payments,
     request_team_cash_float,
     request_team_stock,
     resolve_team_request,
+    build_team_sales_report,
     _team_pin_matches,
     central_stock_balances,
     load_event_store,
@@ -139,6 +142,193 @@ class EventModeTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "sudah diproses"):
             resolve_team_request(self.event, team, request["id"], approve=True)
+
+    def test_mobile_report_calculates_sales_from_team_specific_closing_stock(self):
+        event = {
+            "brands": [
+                {"name": "Brand A", "mobile_price": 1000, "opening_stock": 20},
+                {"name": "Brand B", "mobile_price": 2500, "opening_stock": 20},
+            ],
+            "merchandise": [],
+            "bundles": [],
+        }
+        team = {
+            "name": "Mobile A",
+            "channel": "mobile",
+            "stock_issues": [
+                {"sku": "brand:Brand A", "quantity": 10},
+                {"sku": "brand:Brand B", "quantity": 6},
+            ],
+            "stock_returned": {},
+            "sales": [],
+            "sales_reports": [],
+        }
+
+        report = build_team_sales_report(
+            event,
+            team,
+            {"brand:Brand A": 3, "brand:Brand B": 2},
+            {},
+            cash_amount=9000,
+            qris_amount=10000,
+        )
+
+        self.assertEqual(report["sold_stock"], {
+            "brand:Brand A": 7,
+            "brand:Brand B": 4,
+        })
+        self.assertEqual(report["expected_sales"], 17000)
+        self.assertEqual(report["closing_stock"]["brand:Brand A"], 3)
+        self.assertEqual(report["closing_stock"]["brand:Brand B"], 2)
+        team["closing_report"] = report
+        self.assertEqual(team_stock_balances(team, event), {
+            "brand:Brand A": 3,
+            "brand:Brand B": 2,
+        })
+        self.assertEqual(_expected_total_sales(team), 17000)
+        self.assertEqual(_reported_payments(team), (9000, 10000))
+
+    def test_booth_report_calculates_bundle_sales_and_validates_cigarette_stock(self):
+        event = {
+            "brands": [
+                {"name": "Brand A", "mobile_price": 0, "opening_stock": 20}
+            ],
+            "merchandise": [{"name": "Tumbler", "opening_stock": 20}],
+            "bundles": [
+                {
+                    "name": "Paket Satu",
+                    "price": 12000,
+                    "components": [
+                        {"sku": "brand:Brand A", "quantity": 2},
+                        {"sku": "merchandise:Tumbler", "quantity": 1},
+                    ],
+                },
+                {
+                    "name": "Paket Dua",
+                    "price": 15000,
+                    "components": [
+                        {"sku": "brand:Brand A", "quantity": 1},
+                        {"sku": "merchandise:Tumbler", "quantity": 2},
+                    ],
+                },
+            ],
+        }
+        team = {
+            "name": "Booth A",
+            "channel": "booth",
+            "stock_issues": [
+                {"sku": "brand:Brand A", "quantity": 10},
+                {"sku": "merchandise:Tumbler", "quantity": 8},
+            ],
+            "stock_returned": {},
+            "sales": [],
+            "sales_reports": [],
+        }
+
+        report = build_team_sales_report(
+            event,
+            team,
+            {"brand:Brand A": 5},
+            {"Paket Satu": 2, "Paket Dua": 1},
+            cash_amount=24000,
+            qris_amount=15000,
+        )
+
+        self.assertEqual(report["expected_sales"], 39000)
+        self.assertEqual(report["sold_stock"]["brand:Brand A"], 5)
+        self.assertEqual(report["sold_stock"]["merchandise:Tumbler"], 4)
+        self.assertEqual(report["closing_stock"]["merchandise:Tumbler"], 4)
+
+        with self.assertRaisesRegex(ValueError, "tidak sesuai"):
+            build_team_sales_report(
+                event,
+                team,
+                {"brand:Brand A": 4},
+                {"Paket Satu": 2, "Paket Dua": 1},
+                cash_amount=24000,
+                qris_amount=15000,
+            )
+
+    def test_approving_restock_archives_previous_sales_report(self):
+        team = {
+            "stock_issues": [{"sku": "brand:Rokok A", "quantity": 10}],
+            "stock_returned": {},
+            "sales": [],
+            "closing_report": {
+                "sold_stock": {"brand:Rokok A": 4},
+                "expected_sales": 4000,
+                "products": [],
+                "cash_reported": 4000,
+                "qris_reported": 0,
+                "available_stock": {"brand:Rokok A": 10},
+            },
+            "requests": [],
+            "cash_float_issues": [],
+            "settlement": None,
+        }
+        event = {
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 20}],
+            "merchandise": [],
+            "bundles": [],
+            "coaching_issues": [],
+            "teams": [team],
+        }
+        request = request_team_stock(
+            team, {"brand:Rokok A": 2}, "Perlu stok tambahan"
+        )
+
+        resolve_team_request(event, team, request["id"], approve=True)
+
+        self.assertNotIn("closing_report", team)
+        self.assertEqual(len(team["sales_reports"]), 1)
+        self.assertEqual(team_stock_balances(team, event)["brand:Rokok A"], 8)
+        self.assertEqual(_expected_total_sales(team), 4000)
+
+    def test_followup_report_keeps_cumulative_payment_totals(self):
+        event = {
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 20}],
+            "merchandise": [],
+            "bundles": [],
+            "coaching_issues": [],
+        }
+        team = {
+            "name": "Mobile A",
+            "channel": "mobile",
+            "stock_issues": [{"sku": "brand:Rokok A", "quantity": 10}],
+            "stock_returned": {},
+            "stock_returned_current": {},
+            "cash_float_issues": [],
+            "sales": [],
+            "sales_reports": [],
+            "requests": [],
+            "settlement": None,
+        }
+        team["closing_report"] = build_team_sales_report(
+            event,
+            team,
+            {"brand:Rokok A": 6},
+            {},
+            cash_amount=3000,
+            qris_amount=1000,
+        )
+        event["teams"] = [team]
+        request = request_team_stock(
+            team, {"brand:Rokok A": 2}, "Penjualan lanjut"
+        )
+        resolve_team_request(event, team, request["id"], approve=True)
+        team["closing_report"] = build_team_sales_report(
+            event,
+            team,
+            {"brand:Rokok A": 5},
+            {},
+            cash_amount=5000,
+            qris_amount=2000,
+        )
+
+        self.assertEqual(team["closing_report"]["cash_reported"], 2000)
+        self.assertEqual(team["closing_report"]["qris_reported"], 1000)
+        self.assertEqual(_reported_payments(team), (5000, 2000))
+        self.assertEqual(_expected_total_sales(team), 7000)
 
 
 if __name__ == "__main__":
