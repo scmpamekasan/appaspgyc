@@ -173,6 +173,10 @@ Sinkronisasi menggunakan `SUPABASE_URL` dan `SUPABASE_KEY` yang sama dengan
 snapshot backup. Kunci service-role tetap hanya disimpan di Streamlit secrets atau
 environment. Jika Supabase tidak tersedia, entry tetap tersimpan lokal dan menunggu
 pengiriman ulang; ID unik mencegah duplikasi saat pengiriman dicoba kembali.
+Penjualan SPG dan laporan kontak Supervisi otomatis dikirim saat disimpan. Saat
+Supervisi menambahkan LKK baru, snapshot master lokasi juga otomatis dikirim ke
+`public.app_backups`; jika gagal, aplikasi menampilkan peringatan agar backup dapat
+diulang setelah koneksi pulih.
 
 ## Penyimpanan dan Entitas
 

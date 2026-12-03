@@ -7839,6 +7839,28 @@ def run_app():
                                         "master tidak dapat disimpan."
                                     )
                                     st.stop()
+                                try:
+                                    with st.spinner(
+                                        "Mencadangkan master LKK terbaru ke Supabase..."
+                                    ):
+                                        post_supabase_backup(load_supabase_backup_data())
+                                    st.session_state["sup_lkk_backup_status"] = {
+                                        "ok": True,
+                                        "message": (
+                                            "Master LKK terbaru berhasil dicadangkan ke Supabase."
+                                        ),
+                                    }
+                                except (
+                                    OSError,
+                                    RuntimeError,
+                                    TypeError,
+                                    ValueError,
+                                    requests.RequestException,
+                                ) as exc:
+                                    st.session_state["sup_lkk_backup_status"] = {
+                                        "ok": False,
+                                        "message": str(exc),
+                                    }
 
                             saved_lock = save_locked_lkk_point(
                                 team_name=st.session_state["user_spg"],
@@ -7925,6 +7947,15 @@ def run_app():
             st.success(st.session_state.pop("sup_last_saved_msg"))
         if st.session_state.get("sup_sync_warning"):
             st.warning(st.session_state.pop("sup_sync_warning"))
+        if st.session_state.get("sup_lkk_backup_status"):
+            backup_status = st.session_state.pop("sup_lkk_backup_status")
+            if backup_status["ok"]:
+                st.success(backup_status["message"])
+            else:
+                st.warning(
+                    "LKK tetap tersimpan lokal, tetapi backup otomatis ke Supabase gagal: "
+                    f"{backup_status['message']} Gunakan tombol Backup ke Supabase setelah koneksi pulih."
+                )
 
         # --- LIST WARKOP WAJIB KUNJUNG YANG BELUM DIKUNJUNGI DI BAWAH DASHBOARD SUPERVISI ---
         st.markdown("#### 📌 List Warkop Wajib Kunjung yang Belum Dikunjungi Hari Ini")
