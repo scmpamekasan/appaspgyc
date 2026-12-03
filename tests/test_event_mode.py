@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from event_mode import (
+    admin_cash_fund_summary,
     _expected_total_sales,
     _expected_sales,
     _pin_hash,
@@ -17,6 +18,7 @@ from event_mode import (
     _team_pin_matches,
     central_stock_balances,
     load_event_store,
+    record_admin_cash_funding,
     reset_event_data,
     save_event_store,
     team_stock_balances,
@@ -66,6 +68,7 @@ class EventModeTests(unittest.TestCase):
                     "settlement": {"stock_returned": {"brand:Rokok A": 1}},
                 }
             ],
+            "admin_cash_fund_additions": [{"amount": 100000}],
         }
 
     def test_bundle_sales_and_coaching_reconcile_stock(self):
@@ -116,6 +119,7 @@ class EventModeTests(unittest.TestCase):
             "merchandise": [{"name": "Tumbler", "opening_stock": 10}],
             "coaching_issues": [],
             "teams": [],
+            "admin_cash_fund_additions": [{"amount": 100000}],
         }
         team = {
             "id": "team-1",
@@ -151,6 +155,7 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 10)
         self.assertEqual(team["stock_issues"][0]["kind"], "initial")
         self.assertEqual(team["cash_float_issues"][0]["kind"], "initial")
+        self.assertEqual(admin_cash_fund_summary(event)["available"], 50000)
 
         topup_request = request_team_distribution(
             event, team, {"brand:Rokok A": 2}, 10000
@@ -164,6 +169,7 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(topup_issue["kind"], "topup")
         self.assertEqual(team["cash_float_issues"][1]["kind"], "topup")
         self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 8)
+        self.assertEqual(admin_cash_fund_summary(event)["available"], 40000)
 
     def test_pending_team_distribution_request_can_be_edited_or_deleted(self):
         team = {
@@ -245,7 +251,59 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(event["bundles"], [])
         self.assertEqual(event["teams"], [])
         self.assertEqual(event["coaching_issues"], [])
+        self.assertEqual(event["admin_cash_fund_additions"], [])
         self.assertNotIn("closed_at", event)
+
+    def test_admin_cash_fund_balance_tracks_issues_returns_and_topups(self):
+        team = {
+            "cash_float_issues": [{"amount": 30000}],
+            "settlement": {"cash_float_returned": 10000},
+        }
+        event = {
+            "admin_cash_fund_additions": [{"amount": 100000}],
+            "teams": [team],
+        }
+        self.assertEqual(
+            admin_cash_fund_summary(event),
+            {
+                "funded": 100000,
+                "issued": 30000,
+                "returned": 10000,
+                "available": 80000,
+            },
+        )
+
+        team["cash_float_returned_total"] = 10000
+        team["settlement"] = None
+        self.assertEqual(admin_cash_fund_summary(event)["available"], 80000)
+
+        record_admin_cash_funding(event, 20000, "Tambah dana")
+        self.assertEqual(admin_cash_fund_summary(event)["available"], 100000)
+
+    def test_cash_float_approval_requires_available_admin_fund(self):
+        team = {
+            "requests": [],
+            "stock_issues": [],
+            "cash_float_issues": [],
+            "settlement": None,
+        }
+        event = {
+            "brands": [{"name": "Rokok A", "opening_stock": 5}],
+            "merchandise": [],
+            "teams": [team],
+            "admin_cash_fund_additions": [{"amount": 5000}],
+        }
+        request = request_team_distribution(
+            event, team, {"brand:Rokok A": 2}, 6000
+        )
+
+        with self.assertRaisesRegex(ValueError, "Dana tunai admin tidak cukup"):
+            resolve_team_request(event, team, request["id"], approve=True)
+
+        self.assertEqual(request["status"], "pending")
+        self.assertEqual(team["stock_issues"], [])
+        self.assertEqual(team["cash_float_issues"], [])
+        self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 5)
 
     def test_team_pin_is_stored_as_hash(self):
         team = {"pin_hash": _pin_hash("1234")}
@@ -374,7 +432,7 @@ class EventModeTests(unittest.TestCase):
     def test_booth_report_calculates_bundle_sales_and_validates_cigarette_stock(self):
         event = {
             "brands": [
-                {"name": "Brand A", "mobile_price": 0, "opening_stock": 20}
+                {"name": "Brand A", "mobile_price": 1000, "opening_stock": 20}
             ],
             "merchandise": [{"name": "Tumbler", "opening_stock": 20}],
             "bundles": [
@@ -422,11 +480,30 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(report["sold_stock"]["merchandise:Tumbler"], 4)
         self.assertEqual(report["closing_stock"]["merchandise:Tumbler"], 4)
 
-        with self.assertRaisesRegex(ValueError, "tidak sesuai"):
+        loose_sale_report = build_team_sales_report(
+            event,
+            team,
+            {"brand:Brand A": 4},
+            {"Paket Satu": 2, "Paket Dua": 1},
+            qris_amount=15000,
+        )
+        self.assertEqual(loose_sale_report["expected_sales"], 40000)
+        self.assertEqual(loose_sale_report["sold_stock"]["brand:Brand A"], 6)
+        self.assertEqual(
+            loose_sale_report["products"][-1],
+            {
+                "kind": "brand",
+                "name": "Brand A",
+                "quantity": 1,
+                "unit_price": 1000,
+            },
+        )
+
+        with self.assertRaisesRegex(ValueError, "melebihi stok setelah komponen"):
             build_team_sales_report(
                 event,
                 team,
-                {"brand:Brand A": 4},
+                {"brand:Brand A": 6},
                 {"Paket Satu": 2, "Paket Dua": 1},
                 qris_amount=15000,
             )

@@ -105,15 +105,21 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    harga mobile dan stok awal gudang, lalu menambahkan merchandise dan paket Booth.
 3. Pada tab **Team & stok**, admin mendaftarkan nama team, anggota, dan PIN.
    Pengaturan stok awal event tetap dilakukan admin pada **Konfigurasi**. Admin juga
-   mencatat rokok pembinaan sebagai pengeluaran non-penjualan dari stok gudang.
+   mencatat rokok pembinaan sebagai pengeluaran non-penjualan dari stok gudang,
+   serta mencatat dana tunai admin yang tersedia untuk bon kembalian.
 4. Team Event masuk menggunakan PIN, lalu mengajukan stok awal per item dan/atau bon
    uang kembalian awal. Pengajuan tampil sebagai menunggu persetujuan; team dapat
    mengedit atau menghapusnya selama belum diproses admin. Admin menyetujui atau
-   menolak; stok gudang baru berkurang dan bon baru tercatat setelah disetujui.
-   Pengajuan stok dan bon tambahan berjalan dengan alur persetujuan yang sama.
+   menolak; stok gudang baru berkurang dan bon hanya disetujui jika dana tunai admin
+   mencukupi. Dana berkurang setelah bon diserahkan, dan bon yang dikembalikan saat
+   rekonsiliasi menambah saldo dana kembali. Admin dapat mencatat penambahan dana
+   selama event berjalan. Pengajuan stok dan bon tambahan berjalan dengan alur
+   persetujuan yang sama.
 5. Di akhir penjualan, SPG Mobile memasukkan stok akhir per brand. Booth memasukkan
-   stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung omzet
-   memakai harga paket. Team lalu memasukkan total QRIS; sistem menampilkan total
+   stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung
+   komponen paket memakai harga paket. Rokok yang terjual di luar paket dihitung
+   dari selisih stok dan memakai harga mobile. Team lalu memasukkan total QRIS;
+   sistem menampilkan total
    penjualan dan tunai yang harus disetor. Laporan hanya dapat dikirim jika jumlah
    QRIS tidak melebihi omzet, sehingga tunai+QRIS selalu sama dengan total penjualan.
    Team dapat mengedit laporan terakhir sebelum admin menyelesaikan rekonsiliasi.

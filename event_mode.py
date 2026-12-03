@@ -45,6 +45,7 @@ def reset_event_data(event: dict) -> None:
             "bundles": [],
             "teams": [],
             "coaching_issues": [],
+            "admin_cash_fund_additions": [],
         }
     )
 
@@ -385,6 +386,47 @@ def _quantity_or_amount(value, label: str, minimum: int = 0) -> int:
     return int(numeric)
 
 
+def admin_cash_fund_summary(event: dict) -> dict[str, int]:
+    funded = sum(
+        int(item.get("amount", 0))
+        for item in event.get("admin_cash_fund_additions", [])
+    )
+    issued = sum(
+        int(issue.get("amount", 0))
+        for team in event.get("teams", [])
+        for issue in team.get("cash_float_issues", [])
+    )
+    returned = sum(
+        int(
+            team["cash_float_returned_total"]
+            if team.get("cash_float_returned_total") is not None
+            else (team.get("settlement") or {}).get("cash_float_returned", 0)
+        )
+        for team in event.get("teams", [])
+    )
+    return {
+        "funded": funded,
+        "issued": issued,
+        "returned": returned,
+        "available": funded + returned - issued,
+    }
+
+
+def record_admin_cash_funding(
+    event: dict,
+    amount: int,
+    note: str = "",
+) -> dict:
+    funding = {
+        "id": str(uuid.uuid4()),
+        "amount": _quantity_or_amount(amount, "Dana tunai admin", minimum=1),
+        "note": str(note).strip(),
+        "created_at": _now_wib(),
+    }
+    event.setdefault("admin_cash_fund_additions", []).append(funding)
+    return funding
+
+
 def build_team_sales_report(
     event: dict,
     team: dict,
@@ -490,13 +532,36 @@ def build_team_sales_report(
             raise ValueError(
                 "Paket melebihi stok team untuk: " + ", ".join(insufficient)
             )
+        prices = {
+            _sku("brand", str(brand.get("name") or "")): int(
+                brand.get("mobile_price", 0)
+            )
+            for brand in event.get("brands", [])
+        }
         for sku in brand_skus:
             expected_closing = available.get(sku, 0) - sold_stock.get(sku, 0)
-            if brand_closing[sku] != expected_closing:
+            if brand_closing[sku] > expected_closing:
                 raise ValueError(
-                    f"Sisa {items[sku]['name']} tidak sesuai dengan jumlah paket "
-                    "yang dicatat."
+                    f"Sisa {items[sku]['name']} melebihi stok setelah komponen "
+                    "paket dihitung; periksa jumlah paket atau stok akhir."
                 )
+            loose_quantity = expected_closing - brand_closing[sku]
+            if loose_quantity:
+                price = prices.get(sku, 0)
+                if price <= 0:
+                    raise ValueError(
+                        f"Harga mobile {items[sku]['name']} belum diatur admin."
+                    )
+                sold_stock[sku] = sold_stock.get(sku, 0) + loose_quantity
+                products.append(
+                    {
+                        "kind": "brand",
+                        "name": items[sku]["name"],
+                        "quantity": loose_quantity,
+                        "unit_price": price,
+                    }
+                )
+                expected_sales += loose_quantity * price
         closing_items = {
             sku: quantity - sold_stock.get(sku, 0)
             for sku, quantity in available.items()
@@ -706,6 +771,12 @@ def resolve_team_request(
                     "Stok gudang tidak cukup untuk menyetujui: "
                     + ", ".join(insufficient)
                 )
+            cash_balance = admin_cash_fund_summary(event)["available"]
+            if cash_float_amount > cash_balance:
+                raise ValueError(
+                    "Dana tunai admin tidak cukup. Saldo tersedia: "
+                    f"{_format_money(cash_balance)}."
+                )
             if quantities:
                 issued = _team_issued_stock(team)
                 _archive_closing_report(team)
@@ -741,6 +812,12 @@ def resolve_team_request(
             amount = _quantity_or_amount(
                 request.get("amount"), "Jumlah bon", minimum=1
             )
+            cash_balance = admin_cash_fund_summary(event)["available"]
+            if amount > cash_balance:
+                raise ValueError(
+                    "Dana tunai admin tidak cukup. Saldo tersedia: "
+                    f"{_format_money(cash_balance)}."
+                )
             team.setdefault("cash_float_issues", []).append(
                 {
                     "amount": amount,
@@ -925,8 +1002,16 @@ def _render_event_summary(event: dict) -> None:
                 - team_cash_reported
                 - team_qris_reported,
                 "Bon dibagikan": issued_float,
-                "Bon kembali": int(settlement.get("cash_float_returned", 0)),
-                "Selisih bon": int(settlement.get("cash_float_returned", 0))
+                "Bon kembali": int(
+                    team.get("cash_float_returned_total")
+                    if team.get("cash_float_returned_total") is not None
+                    else settlement.get("cash_float_returned", 0)
+                ),
+                "Selisih bon": int(
+                    team.get("cash_float_returned_total")
+                    if team.get("cash_float_returned_total") is not None
+                    else settlement.get("cash_float_returned", 0)
+                )
                 - issued_float,
             }
         )
@@ -1015,6 +1100,7 @@ alter table public.app_event_backups enable row level security;""",
                         "bundles": [],
                         "teams": [],
                         "coaching_issues": [],
+                        "admin_cash_fund_additions": [],
                     }
                 )
                 if _persist_event(store, backup_callback, data_path):
@@ -1490,8 +1576,74 @@ alter table public.app_event_backups enable row level security;""",
             st.caption(
                 "Stok awal gudang dicatat pada tab Konfigurasi. Team mengajukan "
                 "stok awal/tambahan dan bon kembalian dari akunnya sendiri; "
-                "stok dan bon baru diserahkan setelah admin menyetujui."
+                "stok dan bon baru diserahkan setelah admin menyetujui. "
+                "Bon menggunakan dana tunai admin yang tersedia."
             )
+            st.markdown("#### Dana tunai admin")
+            cash_fund = admin_cash_fund_summary(event)
+            fund_columns = st.columns(4)
+            fund_columns[0].metric(
+                "Dana masuk", _format_money(cash_fund["funded"])
+            )
+            fund_columns[1].metric(
+                "Bon dibagikan", _format_money(cash_fund["issued"])
+            )
+            fund_columns[2].metric(
+                "Bon dikembalikan", _format_money(cash_fund["returned"])
+            )
+            fund_columns[3].metric(
+                "Saldo tersedia", _format_money(cash_fund["available"])
+            )
+            if cash_fund["available"] < 0:
+                st.warning(
+                    "Saldo dana tunai admin negatif karena bon historis belum "
+                    "memiliki pencatatan dana. Catat dana masuk sebelum "
+                    "menyetujui bon baru."
+                )
+            with st.expander(
+                "➕ Catat / tambah dana tunai admin",
+                expanded=not event.get("admin_cash_fund_additions"),
+            ):
+                with st.form(f"event_admin_cash_fund_{event['id']}"):
+                    cash_funding_amount = st.number_input(
+                        "Jumlah uang tunai yang disediakan (Rp)",
+                        min_value=0,
+                        step=10000,
+                    )
+                    cash_funding_note = st.text_input(
+                        "Catatan (opsional)", max_chars=250
+                    )
+                    add_cash_funding = st.form_submit_button(
+                        "Catat dana masuk"
+                    )
+                if add_cash_funding:
+                    try:
+                        record_admin_cash_funding(
+                            event,
+                            cash_funding_amount,
+                            cash_funding_note,
+                        )
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        if _persist_event(store, backup_callback, data_path):
+                            st.rerun()
+            funding_rows = [
+                {
+                    "Tanggal": item.get("created_at", ""),
+                    "Dana masuk": _format_money(item.get("amount", 0)),
+                    "Catatan": item.get("note", ""),
+                }
+                for item in reversed(event.get("admin_cash_fund_additions", []))
+            ]
+            if funding_rows:
+                st.dataframe(
+                    pd.DataFrame(funding_rows),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+            else:
+                st.info("Belum ada dana tunai admin yang dicatat.")
             with st.expander("➕ Daftarkan team Event"):
                 with st.form(f"event_team_create_{event['id']}"):
                     team_name = st.text_input("Nama team")
@@ -1532,6 +1684,7 @@ alter table public.app_event_backups enable row level security;""",
                                 "stock_returned": {},
                                 "stock_returned_current": {},
                                 "cash_float_issues": [],
+                                "cash_float_returned_total": 0,
                                 "requests": [],
                                 "sales_reports": [],
                                 "sales": [],
@@ -1637,6 +1790,10 @@ alter table public.app_event_backups enable row level security;""",
                         if has_float_request and int(requested_float) > 0:
                             st.write(
                                 f"Bon kembalian: {_format_money(requested_float)}"
+                            )
+                            st.caption(
+                                "Saldo dana tunai admin saat ini: "
+                                f"{_format_money(admin_cash_fund_summary(event)['available'])}"
                             )
                         st.caption(f"Alasan team: {request.get('reason', '-')}")
                         with st.form(
@@ -1844,7 +2001,9 @@ alter table public.app_event_backups enable row level security;""",
                     min_value=0,
                     step=10000,
                     value=int(
-                        (team.get("settlement") or {}).get(
+                        team["cash_float_returned_total"]
+                        if team.get("cash_float_returned_total") is not None
+                        else (team.get("settlement") or {}).get(
                             "cash_float_returned", 0
                         )
                     ),
@@ -1930,6 +2089,7 @@ alter table public.app_event_backups enable row level security;""",
                         },
                         "saved_at": _now_wib(),
                     }
+                    team["cash_float_returned_total"] = int(float_returned)
                     if _persist_event(store, backup_callback, data_path):
                         st.rerun()
 
@@ -2351,7 +2511,10 @@ def render_event_page(
             if int(bundle.get("price", 0)) > 0 and bundle.get("components")
         ]
         if team.get("channel") == "booth" and not team_bundles:
-            st.warning("Admin belum menyiapkan paket Booth yang aktif.")
+            st.warning(
+                "Admin belum menyiapkan paket Booth aktif. Penjualan rokok "
+                "satuan tetap dapat dilaporkan dengan harga mobile."
+            )
 
         edit_key = f"event_edit_sales_report_{event['id']}_{team['id']}"
         editing_report = bool(st.session_state.get(edit_key, False))
@@ -2383,6 +2546,11 @@ def render_event_page(
                 "Masukkan stok akhir untuk menghitung total penjualan. "
                 "Setelah QRIS diisi, sistem menghitung tunai yang harus disetor."
             )
+            if team.get("channel") == "booth":
+                st.caption(
+                    "Rokok yang terjual di luar paket dihitung dari selisih stok "
+                    "akhir dengan pemakaian paket, lalu dihargai memakai harga mobile."
+                )
             if closing_report and st.button(
                 "Batalkan revisi",
                 key=f"cancel_edit_sales_report_{event['id']}_{team['id']}",
@@ -2448,6 +2616,21 @@ def render_event_page(
             except ValueError as exc:
                 st.error(str(exc))
             else:
+                if team.get("channel") == "booth":
+                    loose_sales = [
+                        product
+                        for product in report_preview["products"]
+                        if product.get("kind") == "brand"
+                    ]
+                    if loose_sales:
+                        st.caption(
+                            "Rokok terjual di luar paket: "
+                            + "; ".join(
+                                f"{product['name']} {product['quantity']} × "
+                                f"{_format_money(product['unit_price'])}"
+                                for product in loose_sales
+                            )
+                        )
                 total_cash = (
                     _archived_reported_payments(team)[0]
                     + report_preview["cash_reported"]
