@@ -5463,6 +5463,13 @@ def get_active_locked_lkk_point_today(team_name: str, fallback_kota: str = "") -
     }
 
 
+@st.fragment(run_every="5s")
+def _watch_for_spg_lkk_lock(team_name: str, fallback_kota: str = "") -> None:
+    if get_active_locked_lkk_point_today(team_name, fallback_kota):
+        st.rerun()
+    st.caption("Menunggu titik LKK Supervisi — halaman diperiksa otomatis setiap 5 detik.")
+
+
 def get_saved_contact_warkops_on_date(
     team_name: str,
     target_date_str: str,
@@ -7766,9 +7773,13 @@ def run_app():
 
     # --- 2. FORM INPUT KONSUMEN ---
     if not has_locked_lkk:
+        _watch_for_spg_lkk_lock(
+            team_name=st.session_state["user_spg"],
+            fallback_kota=st.session_state.get("kota_kab", ""),
+        )
         st.error(
             "🔒 **Form Input SPG Terkunci:** Supervisi belum memilih dan menyimpan (**Save Titik LKK**) titik lokasi LKK hari ini. "
-            "Silakan tunggu Supervisi me-lock titik LKK lalu tampilkan **📍 Titik Kunjungan Lapangan** di bawah untuk menekan **🔄 Refresh**."
+            "Setelah Supervisi menyimpan titik, halaman akan terbuka otomatis. Tombol refresh manual tetap tersedia di bagian **📍 Titik Kunjungan Lapangan**."
         )
     elif can_submit_sale and str(nama_spg_manual).strip() != "":
         if city_geofence_result is False:
