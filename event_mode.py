@@ -3199,6 +3199,8 @@ def render_event_page(
 
             edit_key = f"event_edit_sales_report_{event['id']}_{team['id']}"
             editing_report = bool(st.session_state.get(edit_key, False))
+            report_preview = None
+            needs_submission = not closing_report or editing_report
             if closing_report and not editing_report:
                 st.markdown("#### Laporan penjualan tersimpan")
                 reported_cash, reported_qris = _reported_payments(team)
@@ -3329,7 +3331,6 @@ def render_event_page(
                             "ada, bukan jumlah tunai yang dihitung sistem."
                         ),
                     )
-                report_preview = None
                 try:
                     report_preview = build_team_sales_report(
                         event,
@@ -3398,44 +3399,6 @@ def render_event_page(
                             "Laporan tidak dapat disimpan jika QRIS melebihi omzet."
                         )
 
-                submit_report = st.button(
-                    "Konfirmasi & kirim laporan",
-                    type="primary",
-                    disabled=(
-                        report_preview is None
-                        or (
-                            team.get("channel") == "mobile"
-                            and not report_preview["payment_matches"]
-                        )
-                    ),
-                    key=f"submit_sales_report_{event['id']}_{team['id']}",
-                )
-                if submit_report and report_preview:
-                    if not report_preview["payment_matches"]:
-                        st.error(
-                            "Laporan tidak dapat disimpan: QRIS + tunai aktual "
-                            "belum sama dengan total penjualan."
-                        )
-                    else:
-                        team["closing_report"] = report_preview
-                        cumulative_returns = dict(team.get("stock_returned", {}))
-                        current_returns = _current_stock_returns(team)
-                        for sku, quantity in current_returns.items():
-                            cumulative_returns[sku] = max(
-                                0,
-                                int(cumulative_returns.get(sku, 0)) - int(quantity),
-                            )
-                        team["stock_returned"] = {
-                            sku: quantity
-                            for sku, quantity in cumulative_returns.items()
-                            if quantity
-                        }
-                        team["stock_returned_current"] = {}
-                        team["settlement"] = None
-                        if _persist_event(store, backup_callback, data_path):
-                            st.session_state[edit_key] = False
-                            st.rerun()
-
             team_sales = _event_sales_frame(event)
             report_subject_name = (
                 f"{parent_team['name']} / {selected_member}"
@@ -3471,7 +3434,11 @@ def render_event_page(
                         ),
                     }
                 )
+            return report_preview, needs_submission, edit_key
 
+        report_updates = []
+        has_pending_reports = False
+        all_reports_valid = True
         if parent_team.get("channel") == "mobile":
             report_columns = st.columns(2)
             for index, (member, member_record) in enumerate(
@@ -3479,9 +3446,77 @@ def render_event_page(
             ):
                 with report_columns[index % len(report_columns)]:
                     st.markdown(f"#### Laporan untuk {member}")
-                    render_sales_report(member_record, member)
+                    report_preview, needs_submission, edit_key = (
+                        render_sales_report(member_record, member)
+                    )
+                    if needs_submission:
+                        has_pending_reports = True
+                        if (
+                            report_preview is None
+                            or not report_preview["payment_matches"]
+                        ):
+                            all_reports_valid = False
+                        else:
+                            report_updates.append(
+                                (member_record, report_preview, edit_key)
+                            )
         else:
-            render_sales_report(team)
+            report_preview, needs_submission, edit_key = render_sales_report(team)
+            if needs_submission:
+                has_pending_reports = True
+                if (
+                    report_preview is None
+                    or not report_preview["payment_matches"]
+                ):
+                    all_reports_valid = False
+                else:
+                    report_updates.append((team, report_preview, edit_key))
+
+        submit_label = (
+            "Konfirmasi & kirim semua laporan SPG"
+            if parent_team.get("channel") == "mobile"
+            else "Konfirmasi & kirim laporan"
+        )
+        submit_reports = st.button(
+            submit_label,
+            type="primary",
+            disabled=not has_pending_reports or not all_reports_valid,
+            key=f"submit_sales_reports_{event['id']}_{parent_team['id']}",
+        )
+        if submit_reports:
+            if not has_pending_reports or not all_reports_valid:
+                st.error("Lengkapi dan periksa semua laporan sebelum mengirim.")
+            else:
+                for report_team, report_preview, edit_key in report_updates:
+                    if not report_preview["payment_matches"]:
+                        st.error(
+                            "Laporan tidak dapat disimpan: QRIS + tunai aktual "
+                            "belum sama dengan total penjualan."
+                        )
+                        break
+                else:
+                    for report_team, report_preview, edit_key in report_updates:
+                        report_team["closing_report"] = report_preview
+                        cumulative_returns = dict(
+                            report_team.get("stock_returned", {})
+                        )
+                        current_returns = _current_stock_returns(report_team)
+                        for sku, quantity in current_returns.items():
+                            cumulative_returns[sku] = max(
+                                0,
+                                int(cumulative_returns.get(sku, 0)) - int(quantity),
+                            )
+                        report_team["stock_returned"] = {
+                            sku: quantity
+                            for sku, quantity in cumulative_returns.items()
+                            if quantity
+                        }
+                        report_team["stock_returned_current"] = {}
+                        report_team["settlement"] = None
+                    if _persist_event(store, backup_callback, data_path):
+                        for _, _, edit_key in report_updates:
+                            st.session_state[edit_key] = False
+                        st.rerun()
         return
 
     role = st.radio(
