@@ -109,14 +109,15 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 4. Team Event masuk menggunakan PIN team. Jika kekurangan, team mengirim permintaan
    tambahan stok dan/atau bon beserta alasannya; admin menyetujui atau menolak.
    Stok gudang hanya berkurang dan bon baru tercatat setelah permintaan disetujui.
-5. Di akhir penjualan, SPG Mobile memasukkan stok akhir per brand serta total uang
-   tunai dan nominal QRIS. Booth memasukkan stok akhir per rokok dan jumlah paket
-   terjual per jenis; sistem menghitung omzet memakai harga paket. Tidak perlu
-   mencatat transaksi satu per satu.
-6. Sistem menghitung jumlah rokok terjual dari stok awal dan stok akhir, lalu
-   membandingkan omzet terhitung dengan total tunai+QRIS. Admin memeriksa setoran,
-   bon kembali, dan stok sisa yang dikembalikan. Event hanya dapat ditutup setelah
-   semua team melaporkan dan semua permintaan tambahan diproses.
+5. Di akhir penjualan, SPG Mobile memasukkan stok akhir per brand. Booth memasukkan
+   stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung omzet
+   memakai harga paket. Team lalu memasukkan total QRIS; sistem menampilkan total
+   penjualan dan tunai yang harus disetor. Laporan hanya dapat dikirim jika jumlah
+   QRIS tidak melebihi omzet, sehingga tunai+QRIS selalu sama dengan total penjualan.
+   Team dapat mengedit laporan terakhir sebelum admin menyelesaikan rekonsiliasi.
+   Tidak perlu mencatat transaksi satu per satu.
+6. Admin memeriksa setoran, bon kembali, dan stok sisa yang dikembalikan. Event hanya
+   dapat ditutup setelah semua team melaporkan dan semua permintaan tambahan diproses.
 7. Setiap perubahan Event disimpan lokal dan otomatis dicadangkan sebagai snapshot
    ke tabel khusus Supabase `public.app_event_backups`. Admin perlu membuat tabel
    tersebut satu kali melalui SQL yang ditampilkan pada halaman Admin Event. Jika

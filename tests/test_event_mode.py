@@ -169,7 +169,6 @@ class EventModeTests(unittest.TestCase):
             team,
             {"brand:Brand A": 3, "brand:Brand B": 2},
             {},
-            cash_amount=9000,
             qris_amount=10000,
         )
 
@@ -178,6 +177,9 @@ class EventModeTests(unittest.TestCase):
             "brand:Brand B": 4,
         })
         self.assertEqual(report["expected_sales"], 17000)
+        self.assertEqual(report["expected_total"], 17000)
+        self.assertEqual(report["cash_reported"], 7000)
+        self.assertEqual(report["qris_reported"], 10000)
         self.assertEqual(report["closing_stock"]["brand:Brand A"], 3)
         self.assertEqual(report["closing_stock"]["brand:Brand B"], 2)
         team["closing_report"] = report
@@ -186,7 +188,18 @@ class EventModeTests(unittest.TestCase):
             "brand:Brand B": 2,
         })
         self.assertEqual(_expected_total_sales(team), 17000)
-        self.assertEqual(_reported_payments(team), (9000, 10000))
+        self.assertEqual(_reported_payments(team), (7000, 10000))
+
+        revised_report = build_team_sales_report(
+            event,
+            team,
+            {"brand:Brand A": 4, "brand:Brand B": 2},
+            {},
+            qris_amount=10000,
+        )
+        team["closing_report"] = revised_report
+        self.assertEqual(revised_report["expected_total"], 16000)
+        self.assertEqual(_reported_payments(team), (6000, 10000))
 
     def test_booth_report_calculates_bundle_sales_and_validates_cigarette_stock(self):
         event = {
@@ -230,11 +243,11 @@ class EventModeTests(unittest.TestCase):
             team,
             {"brand:Brand A": 5},
             {"Paket Satu": 2, "Paket Dua": 1},
-            cash_amount=24000,
             qris_amount=15000,
         )
 
         self.assertEqual(report["expected_sales"], 39000)
+        self.assertEqual(report["cash_reported"], 24000)
         self.assertEqual(report["sold_stock"]["brand:Brand A"], 5)
         self.assertEqual(report["sold_stock"]["merchandise:Tumbler"], 4)
         self.assertEqual(report["closing_stock"]["merchandise:Tumbler"], 4)
@@ -245,8 +258,16 @@ class EventModeTests(unittest.TestCase):
                 team,
                 {"brand:Brand A": 4},
                 {"Paket Satu": 2, "Paket Dua": 1},
-                cash_amount=24000,
                 qris_amount=15000,
+            )
+
+        with self.assertRaisesRegex(ValueError, "melebihi total penjualan"):
+            build_team_sales_report(
+                event,
+                team,
+                {"brand:Brand A": 5},
+                {"Paket Satu": 2, "Paket Dua": 1},
+                qris_amount=40000,
             )
 
     def test_approving_restock_archives_previous_sales_report(self):
@@ -308,7 +329,6 @@ class EventModeTests(unittest.TestCase):
             team,
             {"brand:Rokok A": 6},
             {},
-            cash_amount=3000,
             qris_amount=1000,
         )
         event["teams"] = [team]
@@ -321,7 +341,6 @@ class EventModeTests(unittest.TestCase):
             team,
             {"brand:Rokok A": 5},
             {},
-            cash_amount=5000,
             qris_amount=2000,
         )
 
