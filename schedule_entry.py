@@ -24,7 +24,7 @@ MASTER_TARGET_FILE = "master_target_brand.json"
 MASTER_HARGA_FILE = "master_harga_konsumen.json"
 STOK_SUPERVISI_FILE = "stok_rokok_supervisi.json"
 MASTER_AKSES_FILE = "master_akses_user.json"
-MASTER_LOKASI_FILE = "Master WarkopLKK.xlsx"
+MASTER_LOKASI_FILE = "WarkopLKK_Sudah_Validasi_Geotag.xlsx"
 MASTER_SPG_FILE = "master_nama_spg.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
@@ -202,12 +202,20 @@ def write_json_atomic(path: str, data) -> None:
     _write_atomically(path, write)
 
 
-def write_dataframe_atomic(df: pd.DataFrame, path: str) -> None:
+def write_dataframe_atomic(
+    df: pd.DataFrame,
+    path: str,
+    sheet_name: str = "Sheet1",
+) -> None:
     extension = os.path.splitext(path)[1].lower()
     if extension == ".csv":
         writer = lambda temporary_path: df.to_csv(temporary_path, index=False)
     elif extension == ".xlsx":
-        writer = lambda temporary_path: df.to_excel(temporary_path, index=False)
+        writer = lambda temporary_path: df.to_excel(
+            temporary_path,
+            index=False,
+            sheet_name=sheet_name,
+        )
     else:
         raise ValueError(f"Format file tidak didukung untuk penulisan atomik: {extension}")
     _write_atomically(path, writer)
@@ -292,10 +300,85 @@ def save_supervisi_database(df):
     write_dataframe_atomic(df, DB_SUPERVISI_KONTAK_FILE)
 
 
+_LOCATION_MASTER_ALIASES = {
+    "Kota": ("KOTA",),
+    "Kecamatan": ("Sektor", "SEKTOR", "Wilayah"),
+    "Nama Warkop / LKK": (
+        "Nama LKK (Rapih)",
+        "Nama LKK",
+        "Nama Warkop",
+        "Nama Warkop/LKK",
+    ),
+    "Alamat Warkop / LKK": (
+        "Alamat LKK (Rapih)",
+        "Alamat LKK",
+        "Alamat Warkop",
+        "Alamat Warkop/LKK",
+    ),
+}
+
+_LOCATION_MASTER_STORAGE_COLUMNS = {
+    "Kecamatan": "Sektor",
+    "Nama Warkop / LKK": "Nama LKK (Rapih)",
+    "Alamat Warkop / LKK": "Alamat LKK (Rapih)",
+}
+
+
+def normalize_location_master_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    normalized = frame.copy()
+    normalized.columns = [str(column).strip() for column in normalized.columns]
+
+    for canonical, aliases in _LOCATION_MASTER_ALIASES.items():
+        candidates = {
+            alias.casefold()
+            for alias in (canonical, *aliases)
+        }
+        matching = [
+            column
+            for column in normalized.columns
+            if str(column).strip().casefold() in candidates
+        ]
+        if not matching:
+            normalized[canonical] = ""
+            continue
+
+        source = next(
+            (column for column in matching if str(column).strip() == canonical),
+            matching[0],
+        )
+        if source != canonical:
+            normalized = normalized.rename(columns={source: canonical})
+
+        for duplicate in matching:
+            if duplicate in normalized.columns and duplicate != canonical:
+                normalized[canonical] = normalized[canonical].combine_first(
+                    normalized[duplicate]
+                )
+                normalized = normalized.drop(columns=[duplicate])
+
+    return normalized
+
+
+def location_master_for_storage(frame: pd.DataFrame) -> pd.DataFrame:
+    normalized = normalize_location_master_columns(frame)
+    return normalized.rename(
+        columns={
+            canonical: stored
+            for canonical, stored in _LOCATION_MASTER_STORAGE_COLUMNS.items()
+            if canonical in normalized.columns
+        }
+    )
+
+
 def load_master_lokasi_excel():
     if os.path.exists(MASTER_LOKASI_FILE):
         try:
-            return _cached_read_excel(MASTER_LOKASI_FILE, _file_mtime(MASTER_LOKASI_FILE)).copy()
+            return normalize_location_master_columns(
+                _cached_read_excel(
+                    MASTER_LOKASI_FILE,
+                    _file_mtime(MASTER_LOKASI_FILE),
+                )
+            )
         except Exception as exc:
             st.error(f"Gagal membaca file Excel {MASTER_LOKASI_FILE}: {exc}")
             return pd.DataFrame(columns=["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"])
@@ -310,7 +393,11 @@ def load_master_lokasi_excel():
 
 def save_master_lokasi_excel(df_excel):
     try:
-        write_dataframe_atomic(df_excel, MASTER_LOKASI_FILE)
+        write_dataframe_atomic(
+            location_master_for_storage(df_excel),
+            MASTER_LOKASI_FILE,
+            sheet_name="Data LKK Rapih",
+        )
         return True
     except Exception as exc:
         st.error(f"Gagal menyimpan file Excel: {exc}")
@@ -1048,7 +1135,34 @@ def get_scheduled_vehicles(schedule_rows, work_date):
     return sorted(vehicles.values(), key=str.casefold)
 
 
-def get_scheduled_personnel_for_team(team_name: str, work_date, selected_kecamatan: str = "") -> dict:
+def get_scheduled_personnel_for_team(
+    team_name: str,
+    work_date,
+    selected_kecamatan: str = "",
+) -> dict:
+    return _cached_scheduled_personnel_for_team(
+        team_name,
+        work_date,
+        selected_kecamatan,
+        _file_mtime(SCHEDULE_DETAIL_FILE),
+        _file_mtime(SCHEDULE_FILE),
+        _file_mtime(TEAM_NAMES_FILE),
+        _file_mtime(TEAM_BRANDS_FILE),
+        _file_mtime(BRANDS_FILE),
+    )
+
+
+@st.cache_data(show_spinner=False)
+def _cached_scheduled_personnel_for_team(
+    team_name: str,
+    work_date,
+    selected_kecamatan: str,
+    details_mtime: int,
+    schedule_mtime: int,
+    team_names_mtime: int,
+    team_brands_mtime: int,
+    brands_mtime: int,
+) -> dict:
     """
     Mengambil data Supervisi, SPG 1, SPG 2, Plat Kendaraan, dan Brand dari jadwal_spg_detail.json
     berdasarkan nama team dan tanggal kerja (serta opsional kecamatan/sektor).

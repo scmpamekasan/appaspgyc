@@ -184,7 +184,7 @@ pengiriman ulang; ID unik mencegah duplikasi saat pengiriman dicoba kembali.
 | Master merek | `master_brand_rokok.json` |
 | Master target merek | `master_target_brand.json` |
 | Master kendaraan | `master_plat_kendaraan.json` |
-| Master Warkop/LKK | `Master WarkopLKK.xlsx` |
+| Master Warkop/LKK | `WarkopLKK_Sudah_Validasi_Geotag.xlsx` (sheet `Data LKK Rapih`, including validated coordinates) |
 
 Laporan konsumen memiliki data waktu, promotor/team, plat kendaraan, nama SPG,
 wilayah, kecamatan, warkop/LKK, konsumen, demografi, merek, jumlah bungkus,
