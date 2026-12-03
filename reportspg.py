@@ -2296,10 +2296,16 @@ def render_global_styles():
             background: #17212f !important;
             color: #e7ebf1 !important;
         }
-        [data-testid="stSidebar"] [data-testid="stExpander"] summary,
-        [data-testid="stSidebar"] [data-testid="stExpander"] summary *,
-        [data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stMarkdownContainer"] p {
-            color: #e7ebf1 !important;
+        [data-testid="stSidebar"] [data-testid="stExpander"] summary {
+            background: #b42318 !important;
+            border-radius: 12px !important;
+            color: #ffffff !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stExpander"] summary * {
+            color: #ffffff !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {
+            background: #912018 !important;
         }
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3,
