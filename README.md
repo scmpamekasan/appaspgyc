@@ -109,14 +109,17 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    serta mencatat dana tunai admin yang tersedia untuk bon kembalian.
 4. Team Event masuk menggunakan PIN, lalu mengajukan stok awal per item dan/atau bon
    uang kembalian awal. Pengajuan tampil sebagai menunggu persetujuan; team dapat
-   mengedit atau menghapusnya selama belum diproses admin. Admin menyetujui atau
-   menolak; stok gudang baru berkurang dan bon hanya disetujui jika dana tunai admin
+   mengedit atau menghapusnya selama belum diproses admin. Admin Event mendapat
+   notifikasi jelas dan popup otomatis saat ada permintaan baru (pemeriksaan berkala
+   setiap 10 detik), serta dapat menyetujui atau menolak; stok gudang baru berkurang
+   dan bon hanya disetujui jika dana tunai admin
    mencukupi. Dana berkurang setelah bon diserahkan, dan bon yang dikembalikan saat
    rekonsiliasi menambah saldo dana kembali. Admin dapat mencatat penambahan dana
    selama event berjalan. Pengajuan stok dan bon tambahan berjalan dengan alur
    persetujuan yang sama. Setelah disetujui, team Mobile membagikan stok dan bon
    tersebut kepada masing-masing SPG; stok yang belum dibagikan tetap tercatat
-   sebagai saldo team.
+   sebagai saldo team. Setelah form Event dikirim, kolom input kembali ke nilai
+   default agar data entry sebelumnya tidak tertinggal.
 5. Di akhir penjualan, setiap SPG Mobile memasukkan stok akhir rokok dan
    merchandise, total QRIS kumulatif, serta jumlah uang tunai fisik kumulatif.
    Laporan Mobile hanya dapat dikirim jika QRIS ditambah tunai aktual sama dengan

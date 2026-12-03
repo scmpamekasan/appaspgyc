@@ -1429,6 +1429,111 @@ def _render_event_summary(event: dict) -> None:
 
     st.markdown("#### Rekap stok")
     st.dataframe(pd.DataFrame(stock_rows), hide_index=True, use_container_width=True)
+
+
+def _pending_event_requests(event: dict) -> list[tuple[dict, dict]]:
+    return [
+        (team, request)
+        for team in event.get("teams", [])
+        for request in team.get("requests", [])
+        if request.get("status") == "pending"
+    ]
+
+
+@st.dialog("🔔 Permintaan baru dari team")
+def _show_pending_event_request_dialog(
+    requests: list[tuple[dict, dict]],
+    event: dict,
+) -> None:
+    items = _items_by_sku(event)
+    st.warning(
+        f"Ada {len(requests)} permintaan stok atau bon yang perlu ditinjau."
+    )
+    for team, request in requests:
+        st.markdown(
+            f"**{team.get('name', 'Team')}** · "
+            f"{request.get('requested_at', 'Waktu tidak tersedia')}"
+        )
+        requested_items = [
+            f"{items.get(sku, {}).get('name', sku)} × {quantity}"
+            for sku, quantity in request.get("items", {}).items()
+            if int(quantity) > 0
+        ]
+        if requested_items:
+            st.write("Stok: " + ", ".join(requested_items))
+        amount = int(
+            request.get(
+                "cash_float_amount",
+                request.get("amount", 0)
+                if request.get("type") == "cash_float"
+                else 0,
+            )
+        )
+        if amount:
+            st.write(f"Bon kembalian: {_format_money(amount)}")
+        st.caption(f"Catatan team: {request.get('reason') or '-'}")
+    if st.button("Mengerti", type="primary"):
+        st.rerun()
+
+
+@st.fragment(run_every="10s")
+def _render_pending_event_request_notifications(
+    event_id: str,
+    data_path: str,
+) -> None:
+    store = load_event_store(data_path)
+    event = next(
+        (item for item in store["events"] if item.get("id") == event_id),
+        None,
+    )
+    if event is None:
+        return
+
+    pending_requests = _pending_event_requests(event)
+    notification_key = f"event_admin_notified_requests_{event_id}"
+    notified_ids = set(st.session_state.get(notification_key, []))
+    new_requests = [
+        (team, request)
+        for team, request in pending_requests
+        if request.get("id") not in notified_ids
+    ]
+    if new_requests:
+        notified_ids.update(
+            request.get("id") for _, request in new_requests
+        )
+        st.session_state[notification_key] = list(notified_ids)
+        _show_pending_event_request_dialog(new_requests, event)
+
+    if pending_requests:
+        items = _items_by_sku(event)
+        st.error(
+            f"🔔 Ada {len(pending_requests)} permintaan team yang menunggu "
+            "persetujuan. Buka tab **Team & stok** untuk meninjau dan "
+            "menyetujui atau menolak."
+        )
+        for team, request in pending_requests:
+            item_details = [
+                f"{items.get(sku, {}).get('name', sku)} × {quantity}"
+                for sku, quantity in request.get("items", {}).items()
+                if int(quantity) > 0
+            ]
+            amount = int(
+                request.get(
+                    "cash_float_amount",
+                    request.get("amount", 0)
+                    if request.get("type") == "cash_float"
+                    else 0,
+                )
+            )
+            details = item_details + (
+                [f"bon {_format_money(amount)}"] if amount else []
+            )
+            st.markdown(
+                f"- **{team.get('name', 'Team')}** · "
+                f"{', '.join(details) or 'permintaan perlu ditinjau'}"
+            )
+    else:
+        st.success("Tidak ada permintaan stok atau bon yang menunggu.")
     inventory_rows = _team_inventory_summary_rows(event)
     st.markdown("#### Rincian stok per SPG/team")
     if inventory_rows:
@@ -1506,7 +1611,7 @@ alter table public.app_event_backups enable row level security;""",
         )
 
     with st.expander("➕ Buat event", expanded=selected_event is None):
-        with st.form("event_create_form"):
+        with st.form("event_create_form", clear_on_submit=True):
             name = st.text_input("Nama event", max_chars=100)
             event_date = st.date_input("Tanggal event")
             selected_brands = st.multiselect(
@@ -1553,6 +1658,8 @@ alter table public.app_event_backups enable row level security;""",
 
     event = selected_event
     closed = event.get("status") != "open"
+    if not closed:
+        _render_pending_event_request_notifications(event["id"], data_path)
     with st.expander("🗑️ Hapus event yang batal"):
         st.warning(
             f"Penghapusan **{event['name']}** bersifat permanen dan akan "
@@ -1783,7 +1890,10 @@ alter table public.app_event_backups enable row level security;""",
                     event.get("merchandise", []),
                     columns=["name", "opening_stock"],
                 )
-                with st.form(f"event_config_form_{event['id']}"):
+                with st.form(
+                    f"event_config_form_{event['id']}",
+                    clear_on_submit=True,
+                ):
                     brand_details = {}
                     for brand_name in selected_brand_names:
                         previous_brand = existing_brands.get(brand_name, {})
@@ -1947,7 +2057,10 @@ alter table public.app_event_backups enable row level security;""",
                     ] + [
                         item["name"] for item in event.get("merchandise", [])
                     ]
-                    with st.form(f"event_bundle_form_{event['id']}"):
+                    with st.form(
+                        f"event_bundle_form_{event['id']}",
+                        clear_on_submit=True,
+                    ):
                         bundle_name = st.text_input(
                             "Nama paket",
                             value=(
@@ -2131,7 +2244,10 @@ alter table public.app_event_backups enable row level security;""",
                 "➕ Catat / tambah dana tunai admin",
                 expanded=not event.get("admin_cash_fund_additions"),
             ):
-                with st.form(f"event_admin_cash_fund_{event['id']}"):
+                with st.form(
+                    f"event_admin_cash_fund_{event['id']}",
+                    clear_on_submit=True,
+                ):
                     cash_funding_amount = st.number_input(
                         "Jumlah uang tunai yang disediakan (Rp)",
                         min_value=0,
@@ -2172,7 +2288,10 @@ alter table public.app_event_backups enable row level security;""",
             else:
                 st.info("Belum ada dana tunai admin yang dicatat.")
             with st.expander("➕ Daftarkan team Event"):
-                with st.form(f"event_team_create_{event['id']}"):
+                with st.form(
+                    f"event_team_create_{event['id']}",
+                    clear_on_submit=True,
+                ):
                     team_name = st.text_input("Nama team")
                     channel_label = st.selectbox(
                         "Kanal penjualan", list(CHANNELS)
@@ -2256,7 +2375,8 @@ alter table public.app_event_backups enable row level security;""",
                 team = team_by_id[selected_team_id]
                 with st.expander("🔑 Atur ulang PIN login team"):
                     with st.form(
-                        f"event_team_pin_reset_{event['id']}_{team['id']}"
+                        f"event_team_pin_reset_{event['id']}_{team['id']}",
+                        clear_on_submit=True,
                     ):
                         replacement_pin = st.text_input(
                             "PIN baru (4–8 angka)",
@@ -2334,7 +2454,8 @@ alter table public.app_event_backups enable row level security;""",
                             )
                         st.caption(f"Alasan team: {request.get('reason', '-')}")
                         with st.form(
-                            f"event_resolve_request_{event['id']}_{request['id']}"
+                            f"event_resolve_request_{event['id']}_{request['id']}",
+                            clear_on_submit=True,
                         ):
                             admin_note = st.text_input(
                                 "Catatan admin (opsional)"
@@ -2445,7 +2566,10 @@ alter table public.app_event_backups enable row level security;""",
             st.markdown("#### Pengeluaran rokok untuk pembinaan")
             brands = event.get("brands", [])
             if brands:
-                with st.form(f"event_coaching_{event['id']}"):
+                with st.form(
+                    f"event_coaching_{event['id']}",
+                    clear_on_submit=True,
+                ):
                     brand_names = [item["name"] for item in brands]
                     coaching_brand = st.selectbox(
                         "Brand rokok", brand_names
@@ -2544,7 +2668,10 @@ alter table public.app_event_backups enable row level security;""",
             balances = team_stock_balances(team, event)
             item_lookup = _items_by_sku(event)
             current_settlement = team.get("settlement") or {}
-            with st.form(f"event_settlement_form_{event['id']}_{team['id']}"):
+            with st.form(
+                f"event_settlement_form_{event['id']}_{team['id']}",
+                clear_on_submit=True,
+            ):
                 st.markdown("#### Hasil hitung uang dan setoran")
                 cash_received = st.number_input(
                     "Uang hasil penjualan tunai diterima admin (Rp)",
@@ -2830,7 +2957,8 @@ def render_event_page(
                 f"{_format_money(available_float)}."
             )
             with st.form(
-                f"team_spg_allocation_{event['id']}_{parent_team['id']}"
+                f"team_spg_allocation_{event['id']}_{parent_team['id']}",
+                clear_on_submit=True,
             ):
                 stock_allocations = {}
                 cash_allocations = {}
@@ -2931,7 +3059,8 @@ def render_event_page(
                 )
             with st.form(
                 f"team_distribution_request_{event['id']}_{team['id']}_"
-                f"{request_form_revision}"
+                f"{request_form_revision}",
+                clear_on_submit=True,
             ):
                 request_stock_values = {}
                 for sku, item in items.items():
@@ -3077,7 +3206,8 @@ def render_event_page(
                 selected_request = pending_request_options[selected_request_id]
                 with st.form(
                     f"team_pending_request_edit_{event['id']}_{team['id']}_"
-                    f"{selected_request_id}_{request_edit_revision}"
+                    f"{selected_request_id}_{request_edit_revision}",
+                    clear_on_submit=True,
                 ):
                     edited_request_stock = {}
                     for sku, item in items.items():
@@ -3198,6 +3328,10 @@ def render_event_page(
                 )
 
             edit_key = f"event_edit_sales_report_{event['id']}_{team['id']}"
+            report_revision_key = (
+                f"event_sales_report_revision_{event['id']}_{team['id']}"
+            )
+            report_revision = int(st.session_state.get(report_revision_key, 0))
             editing_report = bool(st.session_state.get(edit_key, False))
             report_preview = None
             needs_submission = not closing_report or editing_report
@@ -3275,7 +3409,10 @@ def render_event_page(
                                 default_stock, max(available_stock.get(sku, 0), 0)
                             ),
                             step=1,
-                            key=f"closing_{event['id']}_{team['id']}_{sku}",
+                            key=(
+                                f"closing_{event['id']}_{team['id']}_{sku}_"
+                                f"{report_revision}"
+                            ),
                         )
 
                 bundle_quantities = {}
@@ -3293,7 +3430,10 @@ def render_event_page(
                             min_value=0,
                             value=prior_bundle_sales.get(bundle_name, 0),
                             step=1,
-                            key=f"bundle_report_{event['id']}_{team['id']}_{bundle_name}",
+                            key=(
+                                f"bundle_report_{event['id']}_{team['id']}_"
+                                f"{bundle_name}_{report_revision}"
+                            ),
                         )
 
                 _, qris_default = _reported_payments(team)
@@ -3304,7 +3444,7 @@ def render_event_page(
                     step=10000,
                     key=(
                         f"qris_report_{event['id']}_{team['id']}_"
-                        f"{len(team.get('sales_reports', []))}"
+                        f"{len(team.get('sales_reports', []))}_{report_revision}"
                     ),
                 )
                 cash_amount = None
@@ -3324,7 +3464,8 @@ def render_event_page(
                         step=10000,
                         key=(
                             f"cash_report_{event['id']}_{team['id']}_"
-                            f"{len(team.get('sales_reports', []))}"
+                            f"{len(team.get('sales_reports', []))}_"
+                            f"{report_revision}"
                         ),
                         help=(
                             "Masukkan jumlah uang tunai fisik kumulatif yang benar-benar "
@@ -3434,7 +3575,7 @@ def render_event_page(
                         ),
                     }
                 )
-            return report_preview, needs_submission, edit_key
+            return report_preview, needs_submission, edit_key, report_revision_key
 
         report_updates = []
         has_pending_reports = False
@@ -3446,7 +3587,12 @@ def render_event_page(
             ):
                 with report_columns[index % len(report_columns)]:
                     st.markdown(f"#### Laporan untuk {member}")
-                    report_preview, needs_submission, edit_key = (
+                    (
+                        report_preview,
+                        needs_submission,
+                        edit_key,
+                        report_revision_key,
+                    ) = (
                         render_sales_report(member_record, member)
                     )
                     if needs_submission:
@@ -3458,10 +3604,20 @@ def render_event_page(
                             all_reports_valid = False
                         else:
                             report_updates.append(
-                                (member_record, report_preview, edit_key)
+                                (
+                                    member_record,
+                                    report_preview,
+                                    edit_key,
+                                    report_revision_key,
+                                )
                             )
         else:
-            report_preview, needs_submission, edit_key = render_sales_report(team)
+            (
+                report_preview,
+                needs_submission,
+                edit_key,
+                report_revision_key,
+            ) = render_sales_report(team)
             if needs_submission:
                 has_pending_reports = True
                 if (
@@ -3470,7 +3626,9 @@ def render_event_page(
                 ):
                     all_reports_valid = False
                 else:
-                    report_updates.append((team, report_preview, edit_key))
+                    report_updates.append(
+                        (team, report_preview, edit_key, report_revision_key)
+                    )
 
         submit_label = (
             "Konfirmasi & kirim semua laporan SPG"
@@ -3487,7 +3645,7 @@ def render_event_page(
             if not has_pending_reports or not all_reports_valid:
                 st.error("Lengkapi dan periksa semua laporan sebelum mengirim.")
             else:
-                for report_team, report_preview, edit_key in report_updates:
+                for report_team, report_preview, edit_key, _ in report_updates:
                     if not report_preview["payment_matches"]:
                         st.error(
                             "Laporan tidak dapat disimpan: QRIS + tunai aktual "
@@ -3495,7 +3653,12 @@ def render_event_page(
                         )
                         break
                 else:
-                    for report_team, report_preview, edit_key in report_updates:
+                    for (
+                        report_team,
+                        report_preview,
+                        edit_key,
+                        report_revision_key,
+                    ) in report_updates:
                         report_team["closing_report"] = report_preview
                         cumulative_returns = dict(
                             report_team.get("stock_returned", {})
@@ -3514,8 +3677,11 @@ def render_event_page(
                         report_team["stock_returned_current"] = {}
                         report_team["settlement"] = None
                     if _persist_event(store, backup_callback, data_path):
-                        for _, _, edit_key in report_updates:
+                        for _, _, edit_key, report_revision_key in report_updates:
                             st.session_state[edit_key] = False
+                            st.session_state[report_revision_key] = (
+                                int(st.session_state.get(report_revision_key, 0)) + 1
+                            )
                         st.rerun()
         return
 
@@ -3526,7 +3692,7 @@ def render_event_page(
         key="event_login_role_choice",
     )
     if role == "Admin Event":
-        with st.form("event_admin_login"):
+        with st.form("event_admin_login", clear_on_submit=True):
             password = st.text_input("Password Admin", type="password")
             login_admin = st.form_submit_button(
                 "Masuk Admin Event", type="primary"
@@ -3569,7 +3735,7 @@ def render_event_page(
             f"({CHANNELS.get(team_by_id[value]['channel'], '')})"
         ),
     )
-    with st.form("event_team_login"):
+    with st.form("event_team_login", clear_on_submit=True):
         pin = st.text_input("PIN team", type="password", max_chars=8)
         login_team = st.form_submit_button(
             "Masuk ke penjualan Event", type="primary"

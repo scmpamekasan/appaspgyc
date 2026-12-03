@@ -7,6 +7,7 @@ from event_mode import (
     _expected_total_sales,
     _expected_sales,
     _pin_hash,
+    _pending_event_requests,
     _reported_payments,
     _team_inventory_summary_rows,
     _team_issued_stock_breakdown,
@@ -74,6 +75,31 @@ class EventModeTests(unittest.TestCase):
             ],
             "admin_cash_fund_additions": [{"amount": 100000}],
         }
+
+    def test_pending_event_requests_only_includes_unresolved_requests(self):
+        event = {
+            "teams": [
+                {
+                    "name": "Team A",
+                    "requests": [
+                        {"id": "pending", "status": "pending"},
+                        {"id": "approved", "status": "approved"},
+                        {"id": "rejected", "status": "rejected"},
+                    ],
+                },
+                {
+                    "name": "Team B",
+                    "requests": [{"id": "pending-2", "status": "pending"}],
+                },
+            ]
+        }
+
+        pending = _pending_event_requests(event)
+
+        self.assertEqual(
+            [(team["name"], request["id"]) for team, request in pending],
+            [("Team A", "pending"), ("Team B", "pending-2")],
+        )
 
     def test_bundle_sales_and_coaching_reconcile_stock(self):
         team = self.event["teams"][0]
