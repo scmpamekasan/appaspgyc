@@ -1563,14 +1563,14 @@ def load_kecamatan_gdf(nm_kecamatan: str, mtime: float = 0.0):
         return None
 
 
-def _build_map_tooltip(fields: list[tuple[str, object]]) -> str:
+def _build_map_tooltip_text(fields: list[tuple[str, object]]) -> str:
     rows = []
     for label, value in fields:
         text = "" if value is None else str(value).strip()
         if text.casefold() in {"", "nan", "none", "<na>"}:
             text = "-"
-        rows.append(f"<b>{escape(label)}:</b> {escape(text)}")
-    return "<br/>".join(rows)
+        rows.append(f"{label}: {text}")
+    return "\n".join(rows)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -1593,7 +1593,7 @@ def build_polygon_features(kecamatan_tuple: tuple) -> list:
             properties.setdefault("Kota_Wilayah", city_label)
             properties["fill_color"] = fill_color
             properties["line_color"] = line_color
-            tooltip_html = _build_map_tooltip(
+            tooltip_text = _build_map_tooltip_text(
                 [
                     (
                         "Sektor",
@@ -1610,12 +1610,12 @@ def build_polygon_features(kecamatan_tuple: tuple) -> list:
                     ),
                 ]
             )
-            properties["Tooltip_HTML"] = tooltip_html
+            properties["Tooltip_Text"] = tooltip_text
             features.append({
                 "type": "Feature",
                 "properties": properties,
                 "geometry": feature.get("geometry"),
-                "Tooltip_HTML": tooltip_html,
+                "Tooltip_Text": tooltip_text,
             })
     return features
 
@@ -3659,8 +3659,8 @@ def render_admin_map():
     if not df_warkop_titik.empty:
         st.caption(f"⚪ Menampilkan {len(df_warkop_titik)} titik warkop sesuai polygon sektor / kecamatan.")
         df_warkop_titik = df_warkop_titik.copy()
-        df_warkop_titik["Tooltip_HTML"] = df_warkop_titik.apply(
-            lambda row: _build_map_tooltip(
+        df_warkop_titik["Tooltip_Text"] = df_warkop_titik.apply(
+            lambda row: _build_map_tooltip_text(
                 [
                     ("Nama Warkop/LKK", row["Nama"]),
                     ("Alamat", row["Alamat"]),
@@ -3698,8 +3698,8 @@ def render_admin_map():
         df_filtered_map["Link_Google_Maps"] = (
             "https://www.google.com/maps/search/?api=1&query=" + _lat_str + "," + _lon_str
         )
-        df_filtered_map["Tooltip_HTML"] = df_filtered_map.apply(
-            lambda row: _build_map_tooltip(
+        df_filtered_map["Tooltip_Text"] = df_filtered_map.apply(
+            lambda row: _build_map_tooltip_text(
                 [
                     (
                         "Kunjungan Ke",
@@ -3938,8 +3938,15 @@ def render_admin_map():
         layers_gabungan = layers_list
 
         deck_tooltip = {
-            "html": "{Tooltip_HTML}",
-            "style": {"backgroundColor": "#0F172A", "color": "white"},
+            "text": "{Tooltip_Text}",
+            "style": {
+                "backgroundColor": "#0F172A",
+                "color": "white",
+                "whiteSpace": "pre-line",
+                "maxWidth": "340px",
+                "lineHeight": "1.45",
+                "padding": "10px 12px",
+            },
         }
 
         if mode_tampilan == "Kunjungan SPG":
