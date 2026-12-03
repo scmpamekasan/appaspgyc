@@ -29,6 +29,26 @@ def _empty_store() -> dict:
     return {"version": 1, "events": []}
 
 
+def reset_event_data(event: dict) -> None:
+    identity = {
+        key: event[key]
+        for key in ("id", "name", "event_date", "created_at")
+        if key in event
+    }
+    event.clear()
+    event.update(
+        {
+            **identity,
+            "status": "open",
+            "brands": [],
+            "merchandise": [],
+            "bundles": [],
+            "teams": [],
+            "coaching_issues": [],
+        }
+    )
+
+
 def load_event_store(path: str = EVENT_DATA_FILE) -> dict:
     if not os.path.exists(path):
         return _empty_store()
@@ -172,6 +192,28 @@ def _team_issued_stock(team: dict) -> dict[str, int]:
     for issue in team.get("stock_issues", []):
         sku = str(issue.get("sku") or "")
         totals[sku] = totals.get(sku, 0) + int(issue.get("quantity", 0))
+    return totals
+
+
+def _team_issued_stock_breakdown(team: dict) -> dict[str, tuple[int, int]]:
+    totals: dict[str, tuple[int, int]] = {}
+    seen_skus = set()
+    for issue in team.get("stock_issues", []):
+        sku = str(issue.get("sku") or "")
+        quantity = int(issue.get("quantity", 0))
+        initial, additional = totals.get(sku, (0, 0))
+        issue_kind = issue.get("kind")
+        is_additional = (
+            issue_kind in {"topup", "additional"}
+            or bool(issue.get("request_id"))
+            or sku in seen_skus
+        )
+        totals[sku] = (
+            (initial, additional + quantity)
+            if is_additional
+            else (initial + quantity, additional)
+        )
+        seen_skus.add(sku)
     return totals
 
 
@@ -582,6 +624,7 @@ def resolve_team_request(
                         "sku": sku,
                         "quantity": int(quantity),
                         "created_at": _now_wib(),
+                        "kind": "topup",
                         "request_id": request["id"],
                     }
                 )
@@ -943,6 +986,47 @@ alter table public.app_event_backups enable row level security;""",
                 event["closed_at"] = _now_wib()
                 if _persist_event(store, backup_callback, data_path):
                     st.rerun()
+
+        with st.expander("⚠️ Reset seluruh data Event"):
+            st.warning(
+                "Reset akan menghapus konfigurasi brand dan merchandise, harga, "
+                "stok, team/PIN, permintaan, penjualan, bon, pembinaan, dan "
+                "rekonsiliasi dari Event ini. Nama dan tanggal Event dipertahankan "
+                "agar dapat dikonfigurasi ulang. Snapshot backup sebelumnya tidak "
+                "dihapus."
+            )
+            reset_key = f"event_reset_confirmation_{event['id']}"
+            reset_token = st.session_state.get(reset_key)
+            if not reset_token:
+                if st.button(
+                    "Mulai reset seluruh data",
+                    key=f"event_start_reset_{event['id']}",
+                ):
+                    st.session_state[reset_key] = str(uuid.uuid4())
+                    st.rerun()
+            else:
+                st.error(
+                    "Tindakan ini tidak dapat dibatalkan dari aplikasi. "
+                    "Pastikan Event dan data yang dipilih sudah benar."
+                )
+                confirmed = st.checkbox(
+                    "Saya paham seluruh data operasional dan konfigurasi Event ini "
+                    "akan dikosongkan.",
+                    key=f"event_reset_confirm_{event['id']}_{reset_token}",
+                )
+                if st.button(
+                    "Konfirmasi reset Event",
+                    type="primary",
+                    disabled=not confirmed,
+                    key=f"event_confirm_reset_{event['id']}_{reset_token}",
+                ):
+                    original_event = event.copy()
+                    reset_event_data(event)
+                    if _persist_event(store, backup_callback, data_path):
+                        st.session_state.pop(reset_key, None)
+                        st.rerun()
+                    event.clear()
+                    event.update(original_event)
 
     with tabs[1]:
         if closed:
@@ -1475,6 +1559,11 @@ alter table public.app_event_backups enable row level security;""",
                                         "sku": sku,
                                         "quantity": int(quantity),
                                         "created_at": _now_wib(),
+                                        "kind": (
+                                            "topup"
+                                            if _team_issued_stock(team).get(sku, 0)
+                                            else "initial"
+                                        ),
                                     }
                                 )
                         team["settlement"] = None
@@ -1620,9 +1709,13 @@ alter table public.app_event_backups enable row level security;""",
                 )
                 st.markdown("#### Stok sisa dikembalikan ke gudang")
                 return_values = {}
+                issued_breakdown = _team_issued_stock_breakdown(team)
                 for sku, item in item_lookup.items():
                     previously_returned = int(
                         _current_stock_returns(team).get(sku, 0)
+                    )
+                    initial_issued, additional_issued = issued_breakdown.get(
+                        sku, (0, 0)
                     )
                     report_return = int(
                         (closing_report or {})
@@ -1633,7 +1726,8 @@ alter table public.app_event_backups enable row level security;""",
                         balances.get(sku, 0) + previously_returned, 0
                     )
                     return_values[sku] = st.number_input(
-                        f"{item['name']} (sisa di team {balances.get(sku, 0)})",
+                        f"{item['name']} (sisa di team {balances.get(sku, 0)}; "
+                        f"stok awal {initial_issued} + tambahan {additional_issued})",
                         min_value=0,
                         max_value=maximum_return,
                         value=min(report_return, maximum_return),

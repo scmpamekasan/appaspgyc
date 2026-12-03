@@ -7,6 +7,7 @@ from event_mode import (
     _expected_sales,
     _pin_hash,
     _reported_payments,
+    _team_issued_stock_breakdown,
     request_team_cash_float,
     request_team_stock,
     resolve_team_request,
@@ -14,6 +15,7 @@ from event_mode import (
     _team_pin_matches,
     central_stock_balances,
     load_event_store,
+    reset_event_data,
     save_event_store,
     team_stock_balances,
 )
@@ -76,6 +78,58 @@ class EventModeTests(unittest.TestCase):
         )
         self.assertEqual(_expected_sales(team, "Tunai"), 10000)
         self.assertEqual(_expected_sales(team, "QRIS"), 0)
+
+    def test_team_stock_breakdown_includes_initial_and_additional_issues(self):
+        team = {
+            "stock_issues": [
+                {"sku": "brand:Rokok A", "quantity": 10},
+                {"sku": "brand:Rokok A", "quantity": 3},
+                {
+                    "sku": "merchandise:Tumbler",
+                    "quantity": 2,
+                    "request_id": "restock-request",
+                },
+            ]
+        }
+
+        self.assertEqual(
+            _team_issued_stock_breakdown(team),
+            {"brand:Rokok A": (10, 3), "merchandise:Tumbler": (0, 2)},
+        )
+
+    def test_reset_event_data_preserves_identity_and_clears_event_contents(self):
+        event = {
+            "id": "event-1",
+            "name": "Peluncuran",
+            "event_date": "2026-12-03",
+            "created_at": "2026-12-01 10:00:00",
+            "status": "closed",
+            "closed_at": "2026-12-03 22:00:00",
+            "brands": [{"name": "Rokok A", "opening_stock": 20}],
+            "merchandise": [{"name": "Tumbler", "opening_stock": 10}],
+            "bundles": [{"name": "Paket"}],
+            "teams": [{"name": "Team A"}],
+            "coaching_issues": [{"sku": "brand:Rokok A", "quantity": 2}],
+        }
+
+        reset_event_data(event)
+
+        self.assertEqual(
+            {key: event[key] for key in ("id", "name", "event_date", "created_at")},
+            {
+                "id": "event-1",
+                "name": "Peluncuran",
+                "event_date": "2026-12-03",
+                "created_at": "2026-12-01 10:00:00",
+            },
+        )
+        self.assertEqual(event["status"], "open")
+        self.assertEqual(event["brands"], [])
+        self.assertEqual(event["merchandise"], [])
+        self.assertEqual(event["bundles"], [])
+        self.assertEqual(event["teams"], [])
+        self.assertEqual(event["coaching_issues"], [])
+        self.assertNotIn("closed_at", event)
 
     def test_team_pin_is_stored_as_hash(self):
         team = {"pin_hash": _pin_hash("1234")}

@@ -124,6 +124,9 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    koneksi gagal, aplikasi menampilkan peringatan; perubahan lokal tetap tersimpan.
    Backup Google Sheets dan snapshot reguler `public.app_backups` tidak mencakup data
    Event.
+8. Admin dapat mereset seluruh data Event dari tab **Ringkasan** melalui konfirmasi
+   dua tahap. Reset mengosongkan konfigurasi, stok, team, transaksi, dan rekonsiliasi,
+   tetapi mempertahankan nama/tanggal Event; snapshot backup lama tidak dihapus.
 
 ### Template Jadwal SPG
 
