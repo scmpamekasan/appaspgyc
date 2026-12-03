@@ -2262,6 +2262,16 @@ def render_global_styles():
             border-right: 1px solid rgba(255, 255, 255, 0.08);
             background: linear-gradient(180deg, #17212f 0%, #101722 100%);
         }
+        [data-testid="stSidebar"] [data-testid="stExpander"] {
+            border-color: rgba(255, 255, 255, 0.12) !important;
+            background: #17212f !important;
+            color: #e7ebf1 !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stExpander"] summary,
+        [data-testid="stSidebar"] [data-testid="stExpander"] summary *,
+        [data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stMarkdownContainer"] p {
+            color: #e7ebf1 !important;
+        }
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3,
         [data-testid="stSidebar"] label {
