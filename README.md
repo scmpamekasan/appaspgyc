@@ -114,25 +114,35 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    mencukupi. Dana berkurang setelah bon diserahkan, dan bon yang dikembalikan saat
    rekonsiliasi menambah saldo dana kembali. Admin dapat mencatat penambahan dana
    selama event berjalan. Pengajuan stok dan bon tambahan berjalan dengan alur
-   persetujuan yang sama.
-5. Di akhir penjualan, SPG Mobile memasukkan stok akhir per brand. Booth memasukkan
+   persetujuan yang sama. Setelah disetujui, team Mobile membagikan stok dan bon
+   tersebut kepada masing-masing SPG; stok yang belum dibagikan tetap tercatat
+   sebagai saldo team.
+5. Di akhir penjualan, setiap SPG Mobile memasukkan stok akhir, QRIS, dan tunai
+   secara terpisah. Booth tetap memakai satu laporan gabungan. Booth memasukkan
    stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung
    komponen paket memakai harga paket. Rokok yang terjual di luar paket dihitung
-   dari selisih stok dan memakai harga mobile. Team lalu memasukkan total QRIS;
-   sistem menampilkan total
+   dari selisih stok dan memakai harga mobile. Setiap SPG lalu memasukkan total
+   QRIS; sistem menampilkan total
    penjualan dan tunai yang harus disetor. Laporan hanya dapat dikirim jika jumlah
    QRIS tidak melebihi omzet, sehingga tunai+QRIS selalu sama dengan total penjualan.
-   Team dapat mengedit laporan terakhir sebelum admin menyelesaikan rekonsiliasi.
+   SPG dapat merevisi laporannya sebelum admin menyelesaikan rekonsiliasi.
    Tidak perlu mencatat transaksi satu per satu.
-6. Admin memeriksa setoran, bon kembali, dan stok sisa yang dikembalikan. Event hanya
-   dapat ditutup setelah semua team melaporkan dan semua permintaan tambahan diproses.
+6. Ringkasan admin menampilkan rincian stok awal/tambahan yang dibawa tiap SPG
+   Mobile (Booth tetap gabungan), jumlah rokok terjual satuan/paket, merchandise
+   yang terpakai, sisa dan pengembalian, serta setoran tunai/QRIS dan bon yang
+   dibagikan/dikembalikan. Admin merekonsiliasi setiap SPG secara terpisah; event
+   hanya dapat ditutup setelah laporan dan rekonsiliasi selesai serta semua
+   permintaan tambahan diproses.
 7. Setiap perubahan Event disimpan lokal dan otomatis dicadangkan sebagai snapshot
    ke tabel khusus Supabase `public.app_event_backups`. Admin perlu membuat tabel
    tersebut satu kali melalui SQL yang ditampilkan pada halaman Admin Event. Jika
    koneksi gagal, aplikasi menampilkan peringatan; perubahan lokal tetap tersimpan.
+8. Jika event batal, admin dapat menghapus event dari bagian awal halaman Admin,
+   setelah memilih event, dengan mengetik nama event dan mencentang konfirmasi.
+   Data event aktif terhapus; snapshot backup terdahulu tetap tersimpan.
    Backup Google Sheets dan snapshot reguler `public.app_backups` tidak mencakup data
    Event.
-8. Admin dapat mereset seluruh data Event dari tab **Ringkasan** melalui konfirmasi
+9. Admin dapat mereset seluruh data Event dari tab **Ringkasan** melalui konfirmasi
    dua tahap. Reset mengosongkan konfigurasi, stok, team, transaksi, dan rekonsiliasi,
    tetapi mempertahankan nama/tanggal Event; snapshot backup lama tidak dihapus.
 

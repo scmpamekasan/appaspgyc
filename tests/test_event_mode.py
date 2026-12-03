@@ -8,7 +8,10 @@ from event_mode import (
     _expected_sales,
     _pin_hash,
     _reported_payments,
+    _team_inventory_summary_rows,
     _team_issued_stock_breakdown,
+    _team_settlement_summary_rows,
+    allocate_team_resources_to_spgs,
     delete_pending_team_request,
     request_team_cash_float,
     request_team_distribution,
@@ -19,6 +22,7 @@ from event_mode import (
     central_stock_balances,
     load_event_store,
     record_admin_cash_funding,
+    remove_event_from_store,
     reset_event_data,
     save_event_store,
     team_stock_balances,
@@ -254,6 +258,132 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(event["admin_cash_fund_additions"], [])
         self.assertNotIn("closed_at", event)
 
+    def test_remove_event_from_store_only_deletes_selected_event(self):
+        first_event = {"id": "event-1", "name": "Batal"}
+        remaining_event = {"id": "event-2", "name": "Lanjut"}
+        store = {"events": [first_event, remaining_event]}
+
+        removed_index, removed_event = remove_event_from_store(store, "event-1")
+
+        self.assertEqual(removed_index, 0)
+        self.assertIs(removed_event, first_event)
+        self.assertEqual(store["events"], [remaining_event])
+        with self.assertRaisesRegex(ValueError, "Event tidak ditemukan"):
+            remove_event_from_store(store, "missing")
+
+    def test_team_recap_shows_inventory_sales_deposits_and_cash_float(self):
+        team = {
+            "name": "Booth A",
+            "channel": "booth",
+            "stock_issues": [
+                {
+                    "sku": "brand:LA Bold 16",
+                    "quantity": 10,
+                    "kind": "initial",
+                    "request_id": "initial",
+                },
+                {
+                    "sku": "brand:LA Bold 16",
+                    "quantity": 2,
+                    "kind": "topup",
+                    "request_id": "topup",
+                },
+                {
+                    "sku": "merchandise:Tumbler",
+                    "quantity": 4,
+                    "kind": "initial",
+                    "request_id": "initial",
+                },
+            ],
+            "stock_returned": {
+                "brand:LA Bold 16": 1,
+                "merchandise:Tumbler": 1,
+            },
+            "sales": [],
+            "sales_reports": [
+                {
+                    "sold_stock": {
+                        "brand:LA Bold 16": 5,
+                        "merchandise:Tumbler": 1,
+                    },
+                    "products": [
+                        {
+                            "kind": "bundle",
+                            "name": "Paket A",
+                            "quantity": 1,
+                            "unit_price": 20000,
+                        },
+                        {
+                            "kind": "brand",
+                            "name": "LA Bold 16",
+                            "quantity": 3,
+                            "unit_price": 10000,
+                        },
+                    ],
+                    "expected_sales": 50000,
+                    "expected_total": 50000,
+                    "cash_reported": 40000,
+                    "qris_reported": 10000,
+                }
+            ],
+            "cash_float_issues": [{"amount": 50000}],
+            "cash_float_returned_total": 30000,
+            "settlement": {
+                "cash_sales_received": 39000,
+                "qris_received": 10000,
+                "cash_float_returned": 30000,
+            },
+        }
+        event = {
+            "brands": [{"name": "LA Bold 16", "opening_stock": 20}],
+            "merchandise": [{"name": "Tumbler", "opening_stock": 10}],
+            "bundles": [
+                {
+                    "name": "Paket A",
+                    "components": [
+                        {"sku": "brand:LA Bold 16", "quantity": 2},
+                        {"sku": "merchandise:Tumbler", "quantity": 1},
+                    ],
+                }
+            ],
+            "teams": [team],
+        }
+
+        inventory = _team_inventory_summary_rows(event)
+        cigarettes = next(row for row in inventory if row["Jenis"] == "Rokok")
+        merchandise = next(
+            row for row in inventory if row["Jenis"] == "Merchandise"
+        )
+        self.assertEqual(
+            (
+                cigarettes["Stok awal dibawa"],
+                cigarettes["Tambahan dibawa"],
+                cigarettes["Total dibawa"],
+                cigarettes["Terpakai dalam paket"],
+                cigarettes["Terjual satuan"],
+                cigarettes["Dikembalikan"],
+                cigarettes["Sisa di team"],
+            ),
+            (10, 2, 12, 2, 3, 1, 6),
+        )
+        self.assertEqual(
+            (
+                merchandise["Total dibawa"],
+                merchandise["Terpakai dalam paket"],
+                merchandise["Sisa di team"],
+            ),
+            (4, 1, 2),
+        )
+
+        settlement = _team_settlement_summary_rows(event)[0]
+        self.assertEqual(settlement["Tunai harus disetor"], 40000)
+        self.assertEqual(settlement["QRIS harus disetor"], 10000)
+        self.assertEqual(settlement["Total harus disetor"], 50000)
+        self.assertEqual(settlement["Selisih setoran"], -1000)
+        self.assertEqual(settlement["Bon dibagikan"], 50000)
+        self.assertEqual(settlement["Bon dikembalikan"], 30000)
+        self.assertEqual(settlement["Bon belum kembali"], 20000)
+
     def test_admin_cash_fund_balance_tracks_issues_returns_and_topups(self):
         team = {
             "cash_float_issues": [{"amount": 30000}],
@@ -304,6 +434,91 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(team["stock_issues"], [])
         self.assertEqual(team["cash_float_issues"], [])
         self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 5)
+
+    def test_mobile_stock_sales_and_cash_are_tracked_per_spg(self):
+        event = {
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 10}],
+            "merchandise": [{"name": "Tumbler", "opening_stock": 4}],
+            "bundles": [],
+            "coaching_issues": [],
+            "admin_cash_fund_additions": [{"amount": 100000}],
+            "teams": [],
+        }
+        team = {
+            "id": "mobile-1",
+            "name": "Mobile A",
+            "channel": "mobile",
+            "members": ["Ana", "Budi"],
+            "spg_records": {},
+            "stock_issues": [
+                {"sku": "brand:Rokok A", "quantity": 8, "kind": "initial"},
+                {"sku": "merchandise:Tumbler", "quantity": 2, "kind": "initial"},
+            ],
+            "stock_returned": {},
+            "cash_float_issues": [{"amount": 50000, "kind": "initial"}],
+            "cash_float_returned_total": 0,
+            "sales": [],
+            "sales_reports": [],
+            "settlement": None,
+        }
+        event["teams"].append(team)
+
+        allocate_team_resources_to_spgs(
+            event,
+            team,
+            {
+                "Ana": {"brand:Rokok A": 4, "merchandise:Tumbler": 1},
+                "Budi": {"brand:Rokok A": 4, "merchandise:Tumbler": 1},
+            },
+            {"Ana": 20000, "Budi": 30000},
+        )
+
+        ana = team["spg_records"]["Ana"]
+        budi = team["spg_records"]["Budi"]
+        ana["closing_report"] = build_team_sales_report(
+            event, ana, {"brand:Rokok A": 2}, {}, 2000
+        )
+        budi["closing_report"] = build_team_sales_report(
+            event, budi, {"brand:Rokok A": 4}, {}, 0
+        )
+        ana["settlement"] = {
+            "cash_sales_received": 0,
+            "qris_received": 2000,
+            "cash_float_returned": 10000,
+            "stock_returned": {"brand:Rokok A": 1},
+        }
+        ana["stock_returned"] = {"brand:Rokok A": 1}
+        ana["stock_returned_current"] = {"brand:Rokok A": 1}
+        ana["cash_float_returned_total"] = 10000
+
+        self.assertEqual(team_stock_balances(ana, event)["brand:Rokok A"], 1)
+        self.assertEqual(team_stock_balances(budi, event)["brand:Rokok A"], 4)
+        self.assertEqual(central_stock_balances(event)["brand:Rokok A"], 3)
+        self.assertEqual(_expected_total_sales(team), 2000)
+        self.assertEqual(_reported_payments(team), (0, 2000))
+        self.assertEqual(admin_cash_fund_summary(event)["returned"], 10000)
+        self.assertEqual(
+            {row["Team"] for row in _team_settlement_summary_rows(event)},
+            {"Mobile A / Ana", "Mobile A / Budi"},
+        )
+        inventory_rows = _team_inventory_summary_rows(event)
+        ana_inventory = next(
+            row
+            for row in inventory_rows
+            if row["Team"] == "Mobile A / Ana"
+            and row["Item"] == "Rokok A"
+        )
+        self.assertEqual(ana_inventory["Terjual satuan"], 2)
+        self.assertEqual(ana_inventory["Dikembalikan"], 1)
+        self.assertEqual(ana_inventory["Sisa di team"], 1)
+
+        with self.assertRaisesRegex(ValueError, "belum cukup untuk dibagikan"):
+            allocate_team_resources_to_spgs(
+                event,
+                team,
+                {"Ana": {"brand:Rokok A": 1}},
+                {},
+            )
 
     def test_team_pin_is_stored_as_hash(self):
         team = {"pin_hash": _pin_hash("1234")}
