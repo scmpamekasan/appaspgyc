@@ -1138,51 +1138,70 @@ alter table public.app_event_backups enable row level security;""",
             if _event_has_activity(event):
                 st.warning("Konfigurasi dikunci karena event sudah memiliki aktivitas.")
             else:
-                brand_frame = pd.DataFrame(
-                    event.get("brands", []),
-                    columns=["name", "mobile_price", "opening_stock"],
-                )
+                existing_brands = {
+                    str(item.get("name") or ""): item
+                    for item in event.get("brands", [])
+                    if item.get("name")
+                }
                 brand_choices = sorted(
                     set(brand_options)
-                    | {
-                        str(item.get("name") or "")
-                        for item in event.get("brands", [])
-                        if item.get("name")
-                    }
+                    | set(existing_brands)
                 )
+                st.markdown("#### Brand dan stok awal")
+                st.caption("Pilih brand dari master rokok yang tersedia.")
+                if brand_choices:
+                    selected_brand_names = st.multiselect(
+                        "Brand rokok",
+                        options=brand_choices,
+                        default=[
+                            name
+                            for name in existing_brands
+                            if name in brand_choices
+                        ],
+                        key=f"event_brand_selection_v2_{event['id']}",
+                    )
+                else:
+                    st.warning(
+                        "Master brand rokok kosong; brand tidak dapat "
+                        "ditambahkan sampai master tersedia."
+                    )
+                    selected_brand_names = []
                 merchandise_frame = pd.DataFrame(
                     event.get("merchandise", []),
                     columns=["name", "opening_stock"],
                 )
                 with st.form(f"event_config_form_{event['id']}"):
-                    st.markdown("#### Brand dan stok awal")
-                    st.caption("Pilih brand dari master rokok yang tersedia.")
-                    if brand_choices:
-                        edited_brands = st.data_editor(
-                            brand_frame,
-                            num_rows="dynamic",
-                            column_config={
-                                "name": st.column_config.SelectboxColumn(
-                                    "Brand rokok",
-                                    options=brand_choices,
-                                    required=True,
+                    brand_details = {}
+                    for brand_name in selected_brand_names:
+                        previous_brand = existing_brands.get(brand_name, {})
+                        st.markdown(f"**{brand_name}**")
+                        price_column, stock_column = st.columns(2)
+                        with price_column:
+                            mobile_price = st.number_input(
+                                "Harga mobile (Rp)",
+                                min_value=0,
+                                step=1000,
+                                value=int(previous_brand.get("mobile_price", 0)),
+                                key=(
+                                    f"event_brand_price_{event['id']}_"
+                                    f"{brand_name}"
                                 ),
-                                "mobile_price": st.column_config.NumberColumn(
-                                    "Harga mobile (Rp)", min_value=0, step=1000
+                            )
+                        with stock_column:
+                            opening_stock = st.number_input(
+                                "Stok awal gudang",
+                                min_value=0,
+                                step=1,
+                                value=int(previous_brand.get("opening_stock", 0)),
+                                key=(
+                                    f"event_brand_stock_{event['id']}_"
+                                    f"{brand_name}"
                                 ),
-                                "opening_stock": st.column_config.NumberColumn(
-                                    "Stok awal gudang", min_value=0, step=1
-                                ),
-                            },
-                            use_container_width=True,
-                            key=f"event_brands_editor_{event['id']}",
-                        )
-                    else:
-                        st.warning(
-                            "Master brand rokok kosong; brand tidak dapat "
-                            "ditambahkan sampai master tersedia."
-                        )
-                        edited_brands = brand_frame
+                            )
+                        brand_details[brand_name] = {
+                            "mobile_price": mobile_price,
+                            "opening_stock": opening_stock,
+                        }
                     st.markdown("#### Merchandise dan stok awal")
                     edited_merchandise = st.data_editor(
                         merchandise_frame,
@@ -1198,15 +1217,13 @@ alter table public.app_event_backups enable row level security;""",
                     brands = []
                     merchandise = []
                     try:
-                        for row in edited_brands.to_dict("records"):
-                            item_name = _clean_text(row.get("name"))
-                            if not item_name:
-                                continue
+                        for item_name in selected_brand_names:
+                            details = brand_details[item_name]
                             price = _quantity_or_amount(
-                                row.get("mobile_price", 0) or 0, "Harga brand"
+                                details["mobile_price"], "Harga brand"
                             )
                             stock = _quantity_or_amount(
-                                row.get("opening_stock", 0) or 0, "Stok awal"
+                                details["opening_stock"], "Stok awal"
                             )
                             brands.append(
                                 {
