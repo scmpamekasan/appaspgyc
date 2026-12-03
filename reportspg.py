@@ -2807,62 +2807,9 @@ def _render_spg_name_filter(
     }
 
 
-def _render_admin_menu_card(label: str, view: str, key: str) -> None:
-    if st.button(label, key=key, use_container_width=True, type="secondary"):
-        _open_admin_view(view)
-
-
 def render_admin_dashboard():
     st.markdown("## Dashboard")
-    st.caption("Ringkasan aktivitas dan akses cepat pengelolaan lapangan.")
-
-    with st.container(border=True):
-        st.markdown("### Operasional")
-        operational_columns = st.columns(2)
-        with operational_columns[0]:
-            _render_admin_menu_card(
-                "📅  Jadwal & Shift\nEntry dan monitoring jadwal SPG",
-                "Master_Jadwal_Excel",
-                "admin_card_schedule",
-            )
-            _render_admin_menu_card(
-                "🧾  Laporan\nEdit dan hapus laporan masuk",
-                "Master_Laporan",
-                "admin_card_records",
-            )
-        with operational_columns[1]:
-            _render_admin_menu_card(
-                "📤  Upload Penjualan\nImport file .xlsx & .csv",
-                "Upload_Penjualan",
-                "admin_card_upload_sales",
-            )
-            if st.button(
-                "🔒  Keluar Admin",
-                key="admin_card_logout",
-                use_container_width=True,
-                type="secondary",
-            ):
-                st.session_state["admin_logged_in"] = False
-                st.session_state["admin_view"] = "Dashboard"
-                st.rerun()
-
-    with st.container(border=True):
-        st.markdown("### Master Data")
-        master_items = [
-            ("🔑  PIN & Hak Akses User", "Master_Akses", "admin_card_access"),
-            ("📍  Pengaturan Geotag", "Pengaturan_Geotag", "admin_card_geotag"),
-            ("🏷️  Nama Team", "Master_Nama_Team", "admin_card_team_names"),
-            ("👥  Team & Alokasi Brand", "Master_Team", "admin_card_team_brands"),
-            ("👩‍💼  Nama SPG", "Master_SPG", "admin_card_spgs"),
-            ("🚬  Merek Rokok & Target", "Master_Brand", "admin_card_brands"),
-            ("💰  Harga Rokok Konsumen", "Master_Harga", "admin_card_prices"),
-            ("🚗  Plat Kendaraan", "Master_Plat", "admin_card_vehicles"),
-            ("📍  Lokasi Warkop", "Master_Lokasi", "admin_card_locations"),
-        ]
-        master_columns = st.columns(2)
-        for index, (label, view, key) in enumerate(master_items):
-            with master_columns[index % 2]:
-                _render_admin_menu_card(label, view, key)
+    st.caption("Ringkasan penjualan dan aktivitas lapangan. Gunakan navigasi di sidebar untuk pengelolaan data.")
 
     with st.container(border=True):
         st.markdown("### Filter Tanggal Dashboard")
@@ -2920,62 +2867,12 @@ def render_admin_dashboard():
                     use_container_width=True,
                 )
 
-    with st.container(border=True):
-        st.markdown("### Analitik & Evaluasi")
-        analytics_columns = st.columns(2)
-        analytics_items = [
-            ("📊  Demografi & Wilayah", "Analitik", "admin_card_analytics"),
-            ("📍  Peta Rute", "Peta_Rute", "admin_card_map"),
-            ("🧪  Evaluasi\nCompliance & Integrity", "Evaluasi", "admin_card_eval"),
-            ("📊  Evaluasi Lanjutan\nProductivity · Target · Brand", "Evaluasi_Lanjutan", "admin_card_eval_adv"),
-        ]
-        for idx, (label, view, key) in enumerate(analytics_items):
-            with analytics_columns[idx % 2]:
-                _render_admin_menu_card(label, view, key)
-            
-    st.markdown("---")
-    st.markdown("#### ☁️ Backup & Load Data")
-    render_google_sheet_backup_controls()
-
-    
-    st.markdown("---")
-    st.markdown("#### 📥 Unduh Data Utama")
-    st.caption(
-        "Unduhan ini hanya tersedia dari Dashboard Admin. File Excel berisi 2 sheet: "
-        "**Rekap Laporan SPG** dan **Rekap Kontak Supervisi**."
-    )
-
-    @st.cache_data(show_spinner="Menyiapkan file Excel...")
-    def _build_rekap_excel_bytes(laporan_signature: str, supervisi_signature: str) -> bytes:
-        """Bangun 1 file Excel dengan 2 sheet. Cache by signature agar tidak rebuild tiap klik."""
-        df_lap = load_database()
-        df_sup = load_supervisi_database()
-
-        if df_lap is None or df_lap.empty:
-            df_lap = pd.DataFrame(columns=EXPECTED_COLUMNS)
-        if df_sup is None or df_sup.empty:
-            df_sup = pd.DataFrame(columns=EXPECTED_SUPERVISI_COLUMNS)
-
-        buffer = BytesIO()
-        with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
-            df_lap.to_excel(writer, sheet_name="Rekap_Laporan_SPG", index=False)
-            df_sup.to_excel(writer, sheet_name="Rekap_Kontak_Supervisi", index=False)
-        return buffer.getvalue()
-
-    # Signature untuk cache key (berubah saat file berubah)
-    _lap_mtime = _file_mtime(DB_FILE)
-    _sup_mtime = _file_mtime(DB_SUPERVISI_KONTAK_FILE)
-    _lap_sig = f"{_lap_mtime}_{len(load_database())}"
-    _sup_sig = f"{_sup_mtime}_{len(load_supervisi_database())}"
-
-    st.download_button(
-        "⬇️ Download Semua Rekap (Excel, 2 Sheet)",
-        data=_build_rekap_excel_bytes(_lap_sig, _sup_sig),
-        file_name="rekap_semua_data.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        use_container_width=True,
-        key="download_rekap_all_excel_admin",
-    )
+    if not st.toggle(
+        "Tampilkan ringkasan dan rincian penjualan",
+        value=False,
+        key="admin_dashboard_show_sales_details",
+    ):
+        return
 
     st.markdown("---")
     st.markdown("#### 🌐 Ringkasan Cepat Data Masuk (All User)")
@@ -4920,6 +4817,20 @@ def render_admin_today_schedule():
     st.stop()
 
 # Source: pages/admin/sidebar.py
+def _render_admin_sidebar_button(label: str, view: str, key: str) -> None:
+    if st.button(
+        label,
+        key=key,
+        use_container_width=True,
+        type=(
+            "primary"
+            if st.session_state.get("admin_view", "Dashboard") == view
+            else "secondary"
+        ),
+    ):
+        _open_admin_view(view)
+
+
 def render_admin_sidebar():
     with st.sidebar:
         st.markdown("### 🔐 Panel Admin & Supervisor")
@@ -4939,60 +4850,62 @@ def render_admin_sidebar():
                     else:
                         st.error("❌ Password salah!")
         else:
-            st.success("🟢 :red[Mode Admin Aktif]")
-
-            st.markdown("##### 📊 :red[Monitoring & Laporan]")
-            if st.button("🏠 Dashboard Utama", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Dashboard" else "secondary"):
-                st.session_state["admin_view"] = "Dashboard"
-                st.rerun()
-            if st.button("📅 Hari Ini", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Hari_Ini" else "secondary"):
-                st.session_state["admin_view"] = "Hari_Ini"
-                st.rerun()
-            if st.button("🏆 Leaderboard SPG", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Leaderboard_SPG" else "secondary"):
-                st.session_state["admin_view"] = "Leaderboard_SPG"
-                st.rerun()
-            if st.button("📈 Analitik Lapangan", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Analitik" else "secondary"):
-                st.session_state["admin_view"] = "Analitik"
-                st.rerun()
-            if st.button("🗺️ Peta Rute & Poligon", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Peta_Rute" else "secondary"):
-                st.session_state["admin_view"] = "Peta_Rute"
-                st.rerun()
-            st.markdown("##### ⚙️ :red[Master Data]")
-            if st.button("🔑 PIN & Hak Akses User", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Master_Akses" else "secondary"):
-                st.session_state["admin_view"] = "Master_Akses"
-                st.rerun()
-            if st.button("📍 Pengaturan Geotag", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Pengaturan_Geotag" else "secondary"):
-                st.session_state["admin_view"] = "Pengaturan_Geotag"
-                st.rerun()
-            if st.button("🏷️ Master Nama Team", use_container_width=True):
-                st.session_state["admin_view"] = "Master_Nama_Team"
-                st.rerun()
-            if st.button("👥 Team & Alokasi Brand", use_container_width=True):
-                st.session_state["admin_view"] = "Master_Team"
-                st.rerun()
-            if st.button("👩‍💼 Master Nama SPG", use_container_width=True):
-                st.session_state["admin_view"] = "Master_SPG"
-                st.rerun()
-            if st.button("🚬 Merek Rokok & Target", use_container_width=True):
-                st.session_state["admin_view"] = "Master_Brand"
-                st.rerun()
-            if st.button("💰 Harga Rokok Konsumen", use_container_width=True):
-                st.session_state["admin_view"] = "Master_Harga"
-                st.rerun()
-            if st.button("🚗 Plat Kendaraan", use_container_width=True):
-                st.session_state["admin_view"] = "Master_Plat"
-                st.rerun()
-            if st.button("📍 Lokasi Warkop (Excel)", use_container_width=True):
-                st.session_state["admin_view"] = "Master_Lokasi"
-                st.rerun()
-            if st.button("📤 Upload Penjualan", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Upload_Penjualan" else "secondary"):
-                st.session_state["admin_view"] = "Upload_Penjualan"
-                st.rerun()
-
-            st.markdown("##### 🛠️ :red[SQL Editor Supabase]")
-            if st.button("🛠️ SQL Editor Supabase", use_container_width=True, type="primary" if st.session_state["admin_view"] == "Supabase_SQL" else "secondary"):
-                st.session_state["admin_view"] = "Supabase_SQL"
-                st.rerun()
+            st.caption("🟢 Mode Admin aktif")
+            view = st.session_state.get("admin_view", "Dashboard")
+            nav_groups = [
+                (
+                    "📊 Monitoring",
+                    {"Dashboard", "Hari_Ini", "Leaderboard_SPG", "Analitik", "Peta_Rute", "Evaluasi", "Evaluasi_Lanjutan"},
+                    [
+                        ("🏠 Dashboard", "Dashboard", "admin_nav_dashboard"),
+                        ("📅 Hari Ini", "Hari_Ini", "admin_nav_today"),
+                        ("🏆 Leaderboard SPG", "Leaderboard_SPG", "admin_nav_leaderboard"),
+                        ("📈 Analitik Lapangan", "Analitik", "admin_nav_analytics"),
+                        ("🗺️ Peta Rute & Poligon", "Peta_Rute", "admin_nav_map"),
+                        ("🧪 Evaluasi Compliance", "Evaluasi", "admin_nav_evaluation"),
+                        ("📊 Evaluasi Lanjutan", "Evaluasi_Lanjutan", "admin_nav_advanced_evaluation"),
+                    ],
+                ),
+                (
+                    "🧾 Operasional",
+                    {"Master_Jadwal_Excel", "Master_Laporan", "Upload_Penjualan"},
+                    [
+                        ("📅 Jadwal & Shift", "Master_Jadwal_Excel", "admin_nav_schedule"),
+                        ("🧾 Laporan Masuk", "Master_Laporan", "admin_nav_records"),
+                        ("📤 Upload Penjualan", "Upload_Penjualan", "admin_nav_sales_upload"),
+                    ],
+                ),
+                (
+                    "⚙️ Master Data",
+                    {"Master_Akses", "Pengaturan_Geotag", "Master_Nama_Team", "Master_Team", "Master_SPG", "Master_Brand", "Master_Harga", "Master_Plat", "Master_Lokasi"},
+                    [
+                        ("🔑 PIN & Hak Akses", "Master_Akses", "admin_nav_access"),
+                        ("📍 Pengaturan Geotag", "Pengaturan_Geotag", "admin_nav_geotag"),
+                        ("🏷️ Nama Team", "Master_Nama_Team", "admin_nav_team_names"),
+                        ("👥 Team & Alokasi Brand", "Master_Team", "admin_nav_teams"),
+                        ("👩‍💼 Nama SPG", "Master_SPG", "admin_nav_spgs"),
+                        ("🚬 Merek Rokok & Target", "Master_Brand", "admin_nav_brands"),
+                        ("💰 Harga Rokok", "Master_Harga", "admin_nav_prices"),
+                        ("🚗 Plat Kendaraan", "Master_Plat", "admin_nav_vehicles"),
+                        ("📍 Lokasi Warkop", "Master_Lokasi", "admin_nav_locations"),
+                    ],
+                ),
+                (
+                    "🧰 Data & Lanjutan",
+                    {"Data_Backup", "Supabase_SQL"},
+                    [
+                        ("☁️ Backup & Unduh Data", "Data_Backup", "admin_nav_data_backup"),
+                        ("🛠️ SQL Editor Supabase", "Supabase_SQL", "admin_nav_sql"),
+                    ],
+                ),
+            ]
+            for group_label, group_views, items in nav_groups:
+                with st.expander(
+                    group_label,
+                    expanded=view in group_views,
+                ):
+                    for label, item_view, key in items:
+                        _render_admin_sidebar_button(label, item_view, key)
 
             st.markdown("---")
             if st.button("🔒 Keluar Mode Admin", use_container_width=True):
@@ -5605,8 +5518,149 @@ def _sync_new_entry_to_supabase(entry_type, data, warning_key):
         )
 
 
+def _backup_restore_preview(source: str, payload: dict) -> pd.DataFrame:
+    dataset_labels = {
+        "rekap_laporan": "Rekap laporan SPG",
+        "rekap_supervisi": "Laporan supervisi",
+        "jadwal_spg": "Jadwal SPG",
+        "master_warkop": "Master Warkop/LKK",
+    }
+    if source == "Supabase":
+        if payload.get("backup_version") != 1:
+            raise RuntimeError("Versi atau format backup Supabase tidak didukung.")
+        datasets = payload.get("datasets")
+        master_data = payload.get("master_data")
+        if not isinstance(datasets, dict) or not isinstance(master_data, dict):
+            raise RuntimeError("Struktur data backup Supabase tidak lengkap.")
+        required_datasets = set(dataset_labels)
+        required_masters = {
+            "nama_spg",
+            "nama_team",
+            "team_brand",
+            "brand_rokok",
+            "target_brand",
+            "harga_konsumen",
+            "plat_kendaraan",
+            "jadwal_detail",
+        }
+        if not required_datasets.issubset(datasets) or not required_masters.issubset(master_data):
+            raise RuntimeError("Ada bagian data wajib yang tidak tersedia pada backup Supabase.")
+    elif source == "Google Sheet":
+        datasets = payload
+        master_data = {}
+        if not isinstance(datasets, dict):
+            raise RuntimeError("Data dari Google Sheet tidak valid.")
+    else:
+        raise RuntimeError("Sumber backup tidak dikenali.")
+
+    preview_rows = []
+    dataset_frames = {}
+    for dataset_name, label in dataset_labels.items():
+        rows = datasets.get(dataset_name)
+        if rows is None:
+            if source == "Supabase":
+                raise RuntimeError(f"Data `{dataset_name}` tidak ditemukan pada backup Supabase.")
+            dataframe = pd.DataFrame()
+            row_count = 0
+        elif isinstance(rows, list):
+            try:
+                dataframe = sheet_rows_to_df(rows)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    f"Format data `{dataset_name}` pada backup tidak valid."
+                ) from exc
+            row_count = len(dataframe)
+        else:
+            raise RuntimeError(f"Format data `{dataset_name}` pada backup tidak valid.")
+        dataset_frames[dataset_name] = dataframe
+        if source == "Google Sheet" and not rows:
+            action = "Dilewati (tidak ada data)"
+        elif row_count == 0:
+            action = "Akan dikosongkan"
+        else:
+            action = "Akan diganti"
+        preview_rows.append(
+            {"Data": label, "Baris/item": row_count, "Tindakan": action}
+        )
+
+    warkop_frame = dataset_frames["master_warkop"]
+    latitude_column = next(
+        (column for column in warkop_frame.columns if str(column).strip().casefold() == "latitude"),
+        None,
+    )
+    longitude_column = next(
+        (column for column in warkop_frame.columns if str(column).strip().casefold() == "longitude"),
+        None,
+    )
+    if latitude_column is not None and longitude_column is not None:
+        latitude = pd.to_numeric(warkop_frame[latitude_column], errors="coerce")
+        longitude = pd.to_numeric(warkop_frame[longitude_column], errors="coerce")
+        geotag_count = int((latitude.notna() & longitude.notna()).sum())
+        geotag_action = (
+            "Koordinat lengkap"
+            if geotag_count == len(warkop_frame)
+            else f"Geotag tersedia pada {geotag_count} dari {len(warkop_frame)} titik"
+        )
+    else:
+        geotag_count = 0
+        geotag_action = "Kolom koordinat tidak tersedia pada backup"
+    preview_rows.append(
+        {
+            "Data": "Titik Warkop/LKK dengan geotag",
+            "Baris/item": geotag_count,
+            "Tindakan": geotag_action,
+        }
+    )
+
+    if source == "Supabase":
+        master_labels = {
+            "nama_spg": "Master nama SPG",
+            "nama_team": "Master nama team",
+            "team_brand": "Alokasi team & brand",
+            "brand_rokok": "Master brand",
+            "target_brand": "Target brand",
+            "harga_konsumen": "Harga konsumen",
+            "plat_kendaraan": "Plat kendaraan",
+            "jadwal_detail": "Detail jadwal",
+            "akses_user": "Akses user",
+            "status_warkop": "Status kunjungan Warkop",
+            "pengaturan_geotag": "Pengaturan geotag",
+        }
+        for master_name, label in master_labels.items():
+            value = master_data.get(master_name)
+            count = len(value) if isinstance(value, (dict, list)) else int(value is not None)
+            if master_name in {"akses_user", "status_warkop"} and value is None:
+                action = "Dipertahankan (tidak ada di backup)"
+            elif master_name == "pengaturan_geotag" and master_name not in master_data:
+                action = "Dipertahankan (tidak ada di backup)"
+            elif value is None:
+                action = "File lokal akan dihapus"
+            else:
+                action = "Akan diganti"
+            preview_rows.append(
+                {"Data": label, "Baris/item": count, "Tindakan": action}
+            )
+    return pd.DataFrame(preview_rows)
+
+
+def _restore_google_sheet_data(data_gs: dict) -> None:
+    if "rekap_laporan" in data_gs and len(data_gs["rekap_laporan"]) > 0:
+        save_database(sheet_rows_to_df(data_gs["rekap_laporan"], EXPECTED_COLUMNS))
+    if "rekap_supervisi" in data_gs and len(data_gs["rekap_supervisi"]) > 0:
+        save_supervisi_database(
+            sheet_rows_to_df(data_gs["rekap_supervisi"], EXPECTED_SUPERVISI_COLUMNS)
+        )
+    if "jadwal_spg" in data_gs and len(data_gs["jadwal_spg"]) > 0:
+        if not save_jadwal_spg(sheet_rows_to_df(data_gs["jadwal_spg"])):
+            raise RuntimeError("Gagal menyimpan jadwal dari Google Sheet.")
+    if "master_warkop" in data_gs and len(data_gs["master_warkop"]) > 0:
+        if not save_master_lokasi_excel(sheet_rows_to_df(data_gs["master_warkop"])):
+            raise RuntimeError("Gagal menyimpan master warkop dari Google Sheet.")
+
+
 def render_google_sheet_backup_controls():
-    with st.expander("☁️ Backup & Load Data", expanded=False):
+    pending_restore_key = "admin_pending_data_restore"
+    with st.expander("☁️ Backup & Load Data", expanded=True):
         st.caption("Backup data aplikasi ke Google Spreadsheet atau Supabase.")
 
         try:
@@ -5687,12 +5741,14 @@ def render_google_sheet_backup_controls():
             try:
                 with st.spinner("Memuat backup terbaru dari Supabase..."):
                     backup = get_latest_supabase_backup()
-                    restore_supabase_backup(backup["data"])
-                    st.success(
-                        f"✅ Backup Supabase {backup.get('created_at', '')} "
-                        "berhasil dimuat. Data lokal telah diganti."
-                    )
-                    st.rerun()
+                    snapshot = backup["data"]
+                    _backup_restore_preview("Supabase", snapshot)
+                    st.session_state[pending_restore_key] = {
+                        "source": "Supabase",
+                        "payload": snapshot,
+                        "created_at": backup.get("created_at", ""),
+                    }
+                    st.session_state["confirm_data_restore_understood"] = False
             except Exception as e:
                 st.error(f"Error load Supabase: {e}")
 
@@ -5702,27 +5758,140 @@ def render_google_sheet_backup_controls():
                     res_json = post_google_sheet({"action": "load"})
                     if res_json.get("status") == "success":
                         data_gs = res_json.get("data", {})
-
-                        if "rekap_laporan" in data_gs and len(data_gs["rekap_laporan"]) > 0:
-                            save_database(sheet_rows_to_df(data_gs["rekap_laporan"], EXPECTED_COLUMNS))
-                        if "rekap_supervisi" in data_gs and len(data_gs["rekap_supervisi"]) > 0:
-                            save_supervisi_database(
-                                sheet_rows_to_df(data_gs["rekap_supervisi"], EXPECTED_SUPERVISI_COLUMNS)
-                            )
-                        if "jadwal_spg" in data_gs and len(data_gs["jadwal_spg"]) > 0:
-                            if not save_jadwal_spg(sheet_rows_to_df(data_gs["jadwal_spg"])):
-                                raise RuntimeError("Gagal menyimpan jadwal dari Google Sheet.")
-                        if "master_warkop" in data_gs and len(data_gs["master_warkop"]) > 0:
-                            if not save_master_lokasi_excel(sheet_rows_to_df(data_gs["master_warkop"])):
-                                raise RuntimeError("Gagal menyimpan master warkop dari Google Sheet.")
-
-                        st.success("✅ Data berhasil dimuat dari Google Sheet!")
-                        st.rerun()
+                        _backup_restore_preview("Google Sheet", data_gs)
+                        st.session_state[pending_restore_key] = {
+                            "source": "Google Sheet",
+                            "payload": data_gs,
+                            "created_at": "",
+                        }
+                        st.session_state["confirm_data_restore_understood"] = False
                     else:
                         st.error("❌ " + res_json.get("message", "Gagal load."))
             except Exception as e:
                 st.error(f"Error load: {e}")
 
+        pending_restore = st.session_state.get(pending_restore_key)
+        if pending_restore:
+            source = pending_restore["source"]
+            payload = pending_restore["payload"]
+            try:
+                preview = _backup_restore_preview(source, payload)
+            except (RuntimeError, TypeError, ValueError) as exc:
+                st.error(f"Pratinjau backup tidak dapat dibuat: {exc}")
+                st.session_state.pop(pending_restore_key, None)
+            else:
+                st.markdown("#### Pratinjau pemulihan")
+                if source == "Supabase":
+                    created_at = pending_restore.get("created_at") or "tidak tersedia"
+                    st.warning(
+                        f"Backup Supabase ({created_at}) akan mengganti data lokal, "
+                        "termasuk data master."
+                    )
+                else:
+                    st.warning(
+                        "Dataset Google Sheet yang berisi data akan mengganti data lokal. "
+                        "Dataset yang tidak tersedia dilewati; dataset header-only akan "
+                        "mengosongkan data lokal."
+                    )
+                st.dataframe(preview, hide_index=True, use_container_width=True)
+                warkop_count = int(
+                    preview.loc[
+                        preview["Data"] == "Master Warkop/LKK", "Baris/item"
+                    ].iloc[0]
+                )
+                geotag_count = int(
+                    preview.loc[
+                        preview["Data"] == "Titik Warkop/LKK dengan geotag",
+                        "Baris/item",
+                    ].iloc[0]
+                )
+                if geotag_count < warkop_count:
+                    st.warning(
+                        f"Backup ini memiliki geotag untuk {geotag_count} dari "
+                        f"{warkop_count} titik Warkop/LKK. Pemulihan dapat mengganti "
+                        "master lokasi yang saat ini memiliki koordinat lebih lengkap."
+                    )
+                st.checkbox(
+                    "Saya memahami bahwa pemulihan dapat mengganti data lokal.",
+                    key="confirm_data_restore_understood",
+                )
+                confirm_col, cancel_col = st.columns(2)
+                with confirm_col:
+                    confirm_restore = st.button(
+                        "Pulihkan data",
+                        key="confirm_admin_data_restore",
+                        type="primary",
+                        use_container_width=True,
+                        disabled=not st.session_state.get(
+                            "confirm_data_restore_understood", False
+                        ),
+                    )
+                with cancel_col:
+                    cancel_restore = st.button(
+                        "Batal",
+                        key="cancel_admin_data_restore",
+                        use_container_width=True,
+                    )
+
+                if cancel_restore:
+                    st.session_state.pop(pending_restore_key, None)
+                    st.rerun()
+                if confirm_restore:
+                    try:
+                        with st.spinner(f"Memulihkan data dari {source}..."):
+                            if source == "Supabase":
+                                restore_supabase_backup(payload)
+                            else:
+                                _restore_google_sheet_data(payload)
+                    except Exception as e:
+                        st.error(f"Gagal memulihkan data: {e}")
+                    else:
+                        st.session_state.pop(pending_restore_key, None)
+                        st.success(f"✅ Data berhasil dipulihkan dari {source}.")
+                        st.rerun()
+
+
+def render_admin_data_backup():
+    st.markdown("## ☁️ Backup & Unduh Data")
+    st.caption("Kelola backup dan ekspor rekap. Pemulihan data menampilkan pratinjau sebelum diterapkan.")
+    render_google_sheet_backup_controls()
+
+    st.markdown("### 📥 Unduh Data Utama")
+    st.caption(
+        "File Excel berisi 2 sheet: **Rekap Laporan SPG** dan "
+        "**Rekap Kontak Supervisi**."
+    )
+
+    @st.cache_data(show_spinner="Menyiapkan file Excel...")
+    def _build_rekap_excel_bytes(laporan_signature: str, supervisi_signature: str) -> bytes:
+        df_lap = load_database()
+        df_sup = load_supervisi_database()
+
+        if df_lap is None or df_lap.empty:
+            df_lap = pd.DataFrame(columns=EXPECTED_COLUMNS)
+        if df_sup is None or df_sup.empty:
+            df_sup = pd.DataFrame(columns=EXPECTED_SUPERVISI_COLUMNS)
+
+        buffer = BytesIO()
+        with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
+            df_lap.to_excel(writer, sheet_name="Rekap_Laporan_SPG", index=False)
+            df_sup.to_excel(writer, sheet_name="Rekap_Kontak_Supervisi", index=False)
+        return buffer.getvalue()
+
+    laporan = load_database()
+    supervisi = load_supervisi_database()
+    laporan_signature = f"{_file_mtime(DB_FILE)}_{len(laporan)}"
+    supervisi_signature = (
+        f"{_file_mtime(DB_SUPERVISI_KONTAK_FILE)}_{len(supervisi)}"
+    )
+    st.download_button(
+        "⬇️ Download Semua Rekap (Excel, 2 Sheet)",
+        data=_build_rekap_excel_bytes(laporan_signature, supervisi_signature),
+        file_name="rekap_semua_data.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True,
+        key="download_rekap_all_excel_admin",
+    )
 
 # ====================================================
 # FUNGSI BANTUAN UMUM
@@ -8083,6 +8252,7 @@ ADMIN_PAGES = {
     'Master_Laporan': render_admin_records,
     'Supabase_SQL': render_admin_sql_editor,
     'Upload_Penjualan': render_admin_upload_sales,
+    'Data_Backup': render_admin_data_backup,
 }
 
 
