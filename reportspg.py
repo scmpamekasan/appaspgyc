@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import hmac
 import json
@@ -296,7 +297,44 @@ def render_toggleable_dataframe(
             st.session_state[state_key] = not is_visible
             st.rerun()
     if st.session_state.get(state_key, default_visible):
-        st.dataframe(data, **dataframe_kwargs)
+        st.dataframe(paginate_dataframe(data, state_key), **dataframe_kwargs)
+
+
+def paginate_dataframe(data, state_key: str, page_size: int = 100):
+    if isinstance(data, pd.DataFrame):
+        dataframe = data
+        styler = None
+    elif isinstance(data, pd.io.formats.style.Styler):
+        dataframe = data.data
+        styler = copy.copy(data)
+    else:
+        return data
+
+    if len(dataframe) <= page_size:
+        return data
+
+    page_count = (len(dataframe) + page_size - 1) // page_size
+    page_key = f"{state_key}_page"
+    try:
+        current_page = int(st.session_state.get(page_key, 1))
+    except (TypeError, ValueError):
+        current_page = 1
+    st.session_state[page_key] = min(max(current_page, 1), page_count)
+
+    page = st.number_input(
+        "Halaman tabel",
+        min_value=1,
+        max_value=page_count,
+        step=1,
+        key=page_key,
+    )
+    start = (int(page) - 1) * page_size
+    end = min(start + page_size, len(dataframe))
+    st.caption(f"Menampilkan baris {start + 1}–{end} dari {len(dataframe)}.")
+    if styler is not None:
+        styler.data = dataframe.iloc[start:end]
+        return styler
+    return dataframe.iloc[start:end]
 
 
 def save_geo_tag_mode(mode: str) -> None:
@@ -1573,18 +1611,32 @@ def _build_map_tooltip_text(fields: list[tuple[str, object]]) -> str:
     return "\n".join(rows)
 
 
+MAP_POLYGON_SIMPLIFY_TOLERANCE_DEGREES = 0.00002
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
-def build_polygon_features(kecamatan_tuple: tuple) -> list:
+def build_polygon_features(
+    kecamatan_tuple: tuple,
+    source_signature: tuple = (),
+) -> list:
     """Build combined PyDeck features for the selected districts."""
+    from shapely.geometry import mapping, shape
+
     gresik_set = {name.casefold() for name in KECAMATAN_BY_KOTA["Gresik"]}
+    source_by_name = {
+        name: (filepath, mtime)
+        for name, filepath, mtime in source_signature
+    }
     features = []
     for kecamatan_name in kecamatan_tuple:
         is_gresik = kecamatan_name.strip().casefold() in gresik_set
         fill_color = [16, 185, 129, 35] if is_gresik else [30, 144, 255, 35]
         line_color = [5, 150, 105, 210] if is_gresik else [37, 99, 235, 210]
         city_label = "Gresik" if is_gresik else "Surabaya"
-        filepath = _resolve_kecamatan_filepath(kecamatan_name)
-        mtime = _file_mtime(filepath) if filepath else 0
+        filepath, mtime = source_by_name.get(kecamatan_name, (None, 0))
+        if filepath is None:
+            filepath = _resolve_kecamatan_filepath(kecamatan_name)
+            mtime = _file_mtime(filepath) if filepath else 0
         geojson = load_kecamatan_geojson(kecamatan_name, mtime)
         if not geojson or not isinstance(geojson.get("features"), list):
             continue
@@ -1611,10 +1663,18 @@ def build_polygon_features(kecamatan_tuple: tuple) -> list:
                 ]
             )
             properties["Tooltip_Text"] = tooltip_text
+            geometry = feature.get("geometry")
+            if geometry:
+                geometry = mapping(
+                    shape(geometry).simplify(
+                        MAP_POLYGON_SIMPLIFY_TOLERANCE_DEGREES,
+                        preserve_topology=True,
+                    )
+                )
             features.append({
                 "type": "Feature",
                 "properties": properties,
-                "geometry": feature.get("geometry"),
+                "geometry": geometry,
                 "Tooltip_Text": tooltip_text,
             })
     return features
@@ -3465,7 +3525,7 @@ def render_admin_map():
     st.markdown("## 🗺️ Visualisasi Peta Rute & Poligon Kecamatan")
     st.caption("Pantau urutan kunjungan, jam, rute perjalanan, dan batas wilayah poligon kecamatan berdasarkan filter Team SPG, Nama SPG, dan Tanggal.")
 
-    df_peta_all = load_database()
+    df_peta_all = load_admin_dashboard_sales()
     layers_list = []
     view_state = None
 
@@ -3474,10 +3534,18 @@ def render_admin_map():
     # ============================================================
     if not df_peta_all.empty and "Latitude" in df_peta_all.columns and "Longitude" in df_peta_all.columns:
         df_peta_all = df_peta_all.copy()
-        df_peta_all["Latitude"] = pd.to_numeric(df_peta_all["Latitude"], errors="coerce")
-        df_peta_all["Longitude"] = pd.to_numeric(df_peta_all["Longitude"], errors="coerce")
-        df_peta_all["Waktu_Dt"] = pd.to_datetime(df_peta_all["Waktu"], errors="coerce")
-        df_peta_all["Tanggal"] = df_peta_all["Waktu_Dt"].dt.strftime("%d-%m-%Y")
+        if "_Latitude_Num" in df_peta_all.columns:
+            df_peta_all["Latitude"] = df_peta_all["_Latitude_Num"]
+        else:
+            df_peta_all["Latitude"] = pd.to_numeric(
+                df_peta_all["Latitude"], errors="coerce"
+            )
+        if "_Longitude_Num" in df_peta_all.columns:
+            df_peta_all["Longitude"] = df_peta_all["_Longitude_Num"]
+        else:
+            df_peta_all["Longitude"] = pd.to_numeric(
+                df_peta_all["Longitude"], errors="coerce"
+            )
         df_peta_all = df_peta_all.dropna(subset=["Latitude", "Longitude"])
 
         col_p1, col_p2, col_p3 = st.columns(3)
@@ -3620,7 +3688,19 @@ def render_admin_map():
     # ============================================================
     # LAYER POLIGON
     # ============================================================
-    features_gabungan = build_polygon_features(tuple(kecamatan_peta_terpilih))
+    polygon_kecamatan = tuple(kecamatan_peta_terpilih)
+    polygon_signature = tuple(
+        (
+            name,
+            (filepath := _resolve_kecamatan_filepath(name)),
+            _file_mtime(filepath) if filepath else 0,
+        )
+        for name in polygon_kecamatan
+    )
+    features_gabungan = build_polygon_features(
+        polygon_kecamatan,
+        polygon_signature,
+    )
     if features_gabungan:
         layers_list.append(
             pdk.Layer(
@@ -4134,13 +4214,17 @@ def _render_record_manager(title, key, load_records, save_records, label_columns
         return
 
     st.caption(f"{len(filtered_records)} data ditemukan. Pilih satu data untuk diedit atau dihapus.")
+    paged_records = paginate_dataframe(filtered_records, f"{key}_records")
+    selection_key = f"{key}_selected"
+    if st.session_state.get(selection_key) not in paged_records.index:
+        st.session_state.pop(selection_key, None)
     selected_index = st.selectbox(
         "Pilih data",
-        options=filtered_records.index.tolist(),
+        options=paged_records.index.tolist(),
         format_func=lambda index: _record_label(records, index, label_columns),
-        key=f"{key}_selected",
+        key=selection_key,
     )
-    st.dataframe(filtered_records, use_container_width=True, hide_index=True)
+    st.dataframe(paged_records, use_container_width=True, hide_index=True)
 
     pending_key = f"{key}_pending_delete"
     selected_row = records.loc[selected_index]
@@ -4621,18 +4705,9 @@ def render_admin_spg_leaderboard():
         "satu kali per SPG per shift."
     )
 
-    sales = load_database()
+    sales = load_admin_dashboard_sales()
     if not sales.empty:
-        sales["Waktu_Dt"] = pd.to_datetime(sales["Waktu"], errors="coerce")
-        sales["Minggu_Akhir"] = sales["Waktu_Dt"].apply(_custom_week_ending)
-        sales["Tanggal"] = sales["Waktu_Dt"].dt.date
-        sales["Nama_SPG"] = sales["Nama_SPG"].fillna("").astype(str).str.strip()
-        sales["SPG_Key"] = sales["Nama_SPG"].apply(
-            lambda name: " ".join(name.casefold().split())
-        )
-        sales["Jumlah_Bungkus"] = pd.to_numeric(
-            sales["Jumlah_Bungkus"], errors="coerce"
-        ).fillna(0)
+        sales["Nama_SPG"] = sales["_Nama_SPG_Clean"]
         harga_map = load_harga_konsumen()
         sales["Harga_Konsumen"] = sales["Brand_Rokok"].apply(
             lambda brand: get_harga_konsumen_brand(brand, harga_map)
@@ -5967,9 +6042,17 @@ def _cached_admin_dashboard_sales(path: str, mtime: int) -> pd.DataFrame:
     sales["Tanggal_Date"] = sales["Waktu_Dt"].dt.date
     sales["Tanggal"] = sales["Waktu_Dt"].dt.strftime("%d-%m-%Y")
     sales = add_custom_week_columns(sales, "Waktu_Dt")
+    sales["Minggu_Akhir"] = sales["Waktu_Dt"].map(_custom_week_ending)
     sales["Jumlah_Bungkus"] = pd.to_numeric(
         sales["Jumlah_Bungkus"], errors="coerce"
     ).fillna(0)
+    sales["_Nama_SPG_Clean"] = sales["Nama_SPG"].fillna("").astype(str).str.strip()
+    sales["SPG_Key"] = sales["_Nama_SPG_Clean"].map(
+        lambda name: " ".join(name.casefold().split())
+    )
+    for column in ("Latitude", "Longitude"):
+        if column in sales.columns:
+            sales[f"_{column}_Num"] = pd.to_numeric(sales[column], errors="coerce")
     if "Brand_Rokok" in sales.columns:
         sales["_Brand_Rokok_Key"] = (
             sales["Brand_Rokok"].fillna("").map(normalize_brand_key)
@@ -8028,19 +8111,11 @@ def run_app():
     st.markdown("---")
     st.markdown(f"### 📈 Ringkasan Performa: {st.session_state['user_spg']} ({nama_spg_manual or 'Semua SPG'})")
 
-    df_all = load_database()
+    df_all = load_admin_dashboard_sales()
     if not df_all.empty and "Promotor" in df_all.columns:
         df_team_user = df_all[df_all["Promotor"] == st.session_state["user_spg"]].copy()
     else:
         df_team_user = pd.DataFrame(columns=EXPECTED_COLUMNS)
-
-    if not df_team_user.empty:
-        df_team_user["Waktu_Dt"] = pd.to_datetime(df_team_user["Waktu"], errors="coerce")
-        df_team_user["Tanggal"] = df_team_user["Waktu_Dt"].dt.strftime("%d-%m-%Y")
-        df_team_user = add_custom_week_columns(df_team_user, "Waktu_Dt")
-        df_team_user["Jumlah_Bungkus"] = pd.to_numeric(
-            df_team_user["Jumlah_Bungkus"], errors="coerce"
-        ).fillna(0)
 
     df_user = df_team_user.copy()
     active_spg_name = str(nama_spg_manual or "").strip()

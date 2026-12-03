@@ -44,7 +44,9 @@ def _render_toggle_table(data, state_key: str, title: str, **kwargs) -> None:
             st.session_state[state_key] = not is_visible
             st.rerun()
     if st.session_state.get(state_key, False):
-        st.dataframe(data, **kwargs)
+        from reportspg import paginate_dataframe
+
+        st.dataframe(paginate_dataframe(data, state_key), **kwargs)
 
 
 def _prepare_period(df_sales: pd.DataFrame, start_date, end_date) -> pd.DataFrame:
@@ -52,8 +54,10 @@ def _prepare_period(df_sales: pd.DataFrame, start_date, end_date) -> pd.DataFram
     if df_sales is None or df_sales.empty:
         return pd.DataFrame()
     work = df_sales.copy()
-    work["Waktu_Dt"] = pd.to_datetime(work["Waktu"], errors="coerce")
-    work["Tanggal_Date"] = work["Waktu_Dt"].dt.date
+    if "Waktu_Dt" not in work.columns:
+        work["Waktu_Dt"] = pd.to_datetime(work["Waktu"], errors="coerce")
+    if "Tanggal_Date" not in work.columns:
+        work["Tanggal_Date"] = work["Waktu_Dt"].dt.date
     work = work[work["Tanggal_Date"].between(start_date, end_date)].copy()
     return work
 
@@ -635,8 +639,8 @@ def render_evaluation():
 
     # Muat database
     try:
-        from reportspg import load_database, load_supervisi_database
-        df_raw = load_database()
+        from reportspg import load_admin_dashboard_sales, load_supervisi_database
+        df_raw = load_admin_dashboard_sales()
         df_supervisi_raw = load_supervisi_database()
     except Exception as exc:
         st.error(f"Gagal memuat database: {exc}")
