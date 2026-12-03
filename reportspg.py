@@ -56,6 +56,7 @@ MASTER_HARGA_FILE = "master_harga_konsumen.json"
 STOK_SUPERVISI_FILE = "stok_rokok_supervisi.json"
 MASTER_AKSES_FILE = "master_akses_user.json"
 MASTER_LOKASI_FILE = "Master WarkopLKK.xlsx"
+MASTER_LOKASI_VALIDASI_FILE = "WarkopLKK_Sudah_Validasi_Geotag.xlsx"
 MASTER_SPG_FILE = "master_nama_spg.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
@@ -451,20 +452,45 @@ def save_supervisi_database(df):
 
 
 def load_master_lokasi_excel():
-    if os.path.exists(MASTER_LOKASI_FILE):
+    path = MASTER_LOKASI_VALIDASI_FILE
+    if os.path.exists(path):
         try:
-            return _cached_read_excel(MASTER_LOKASI_FILE, _file_mtime(MASTER_LOKASI_FILE)).copy()
+            df = _cached_read_excel(path, _file_mtime(path)).copy()
         except Exception as exc:
-            st.error(f"Gagal membaca file Excel {MASTER_LOKASI_FILE}: {exc}")
+            st.error(f"Gagal membaca file Excel {path}: {exc}")
             return pd.DataFrame(columns=["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"])
-    return pd.DataFrame(
-        columns=["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"],
-        data=[
-            ["Surabaya", "Kecamatan Default", "Warkop Cak No", "-"],
-            ["Surabaya", "Kecamatan Default", "Warkop Pitoe", "-"],
-        ],
-    )
 
+        df.columns = [str(c).strip() for c in df.columns]
+
+        # Petakan nama kolom file validasi → kolom yang dipakai aplikasi
+        rename_map = {
+            "Kota": "Kota",
+            "KOTA": "Kota",
+            "SEKTOR": "Kecamatan",
+            "Sektor": "Kecamatan",
+            "Kecamatan": "Kecamatan",
+            "Nama LKK (Rapih)": "Nama Warkop / LKK",
+            "Nama LKK": "Nama Warkop / LKK",
+            "Nama Warkop / LKK": "Nama Warkop / LKK",
+            "Alamat LKK (Rapih)": "Alamat Warkop / LKK",
+            "Alamat LKK": "Alamat Warkop / LKK",
+            "Alamat Warkop / LKK": "Alamat Warkop / LKK",
+        }
+        df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
+
+        for col in ["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"]:
+            if col not in df.columns:
+                df[col] = ""
+            df[col] = df[col].astype(str).str.strip()
+
+        # Buang baris kosong / placeholder "Lain - lain" jika tidak diinginkan
+        df = df[df["Nama Warkop / LKK"].ne("") & df["Kecamatan"].ne("")].copy()
+
+        return df[["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"]].reset_index(drop=True)
+
+    st.error(f"File {path} tidak ditemukan di root project.")
+    return pd.DataFrame(columns=["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"])
+    
 
 def save_master_lokasi_excel(df_excel):
     try:
