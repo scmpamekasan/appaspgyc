@@ -111,23 +111,25 @@ def _compliance_jam_kerja(df_sales: pd.DataFrame) -> pd.DataFrame:
     grouped = (
         work.groupby(["Tanggal_Date", "Nama_SPG", "Promotor"], dropna=False)
         .agg(
-            Jam_Mulai=("Waktu_Dt", "min"),
-            Jam_Selesai=("Waktu_Dt", "max"),
+            Jam_Mulai_Dt=("Waktu_Dt", "min"),
+            Jam_Selesai_Dt=("Waktu_Dt", "max"),
             Jumlah_Entry=("Waktu_Dt", "size"),
         )
         .reset_index()
     )
     grouped["Durasi_Jam"] = (
-        (grouped["Jam_Selesai"] - grouped["Jam_Mulai"]).dt.total_seconds() / 3600
+        (grouped["Jam_Selesai_Dt"] - grouped["Jam_Mulai_Dt"])
+        .dt.total_seconds()
+        / 3600
     ).round(2)
-    grouped["Jam_Mulai_Str"] = grouped["Jam_Mulai"].dt.strftime("%H:%M")
-    grouped["Jam_Selesai_Str"] = grouped["Jam_Selesai"].dt.strftime("%H:%M")
+    grouped["Jam_Mulai"] = grouped["Jam_Mulai_Dt"].dt.strftime("%H:%M")
+    grouped["Jam_Selesai"] = grouped["Jam_Selesai_Dt"].dt.strftime("%H:%M")
 
     def _flag(row):
         flags = []
         try:
-            sh = int(row["Jam_Mulai_Str"].split(":")[0])
-            eh = int(row["Jam_Selesai_Str"].split(":")[0])
+            sh = int(row["Jam_Mulai"].split(":")[0])
+            eh = int(row["Jam_Selesai"].split(":")[0])
         except (ValueError, IndexError):
             return ""
         if sh >= 12:
@@ -141,11 +143,7 @@ def _compliance_jam_kerja(df_sales: pd.DataFrame) -> pd.DataFrame:
         return "; ".join(flags)
 
     grouped["Flag"] = grouped.apply(_flag, axis=1)
-    grouped = grouped.rename(columns={
-        "Tanggal_Date": "Tanggal",
-        "Jam_Mulai_Str": "Jam_Mulai",
-        "Jam_Selesai_Str": "Jam_Selesai",
-    })
+    grouped = grouped.rename(columns={"Tanggal_Date": "Tanggal"})
     return grouped[["Tanggal", "Nama_SPG", "Promotor", "Jam_Mulai",
                     "Jam_Selesai", "Durasi_Jam", "Jumlah_Entry", "Flag"]]
 
