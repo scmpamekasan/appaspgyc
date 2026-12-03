@@ -4412,6 +4412,12 @@ def _build_spg_date_range_leaderboard(
         period_sales = period_sales[
             period_sales["SPG_Key"].isin(selected_spg_keys)
         ]
+    scheduled_shift_days = selected_days[["SPG_Key", "Tanggal"]].drop_duplicates()
+    period_sales = period_sales.merge(
+        scheduled_shift_days,
+        on=["SPG_Key", "Tanggal"],
+        how="inner",
+    )
     sales_totals = (
         period_sales.groupby("SPG_Key", as_index=False)
         .agg(
@@ -4424,85 +4430,7 @@ def _build_spg_date_range_leaderboard(
         scheduled_weeks.merge(scheduled_targets, on="SPG_Key", how="left")
         .merge(sales_totals, on="SPG_Key", how="left")
     )
-    if "Brand_Rokok" in period_sales.columns and "Target_Per_Brand" in selected_days:
-        target_rows = []
-        for _, scheduled_day in selected_days.iterrows():
-            targets = scheduled_day["Target_Per_Brand"]
-            if not isinstance(targets, dict):
-                continue
-            target_rows.extend(
-                {
-                    "SPG_Key": scheduled_day["SPG_Key"],
-                    "Brand_Key": brand_key,
-                    "Target_SPG": target,
-                }
-                for brand_key, target in targets.items()
-            )
-        target_by_spg_brand = pd.DataFrame(
-            target_rows,
-            columns=["SPG_Key", "Brand_Key", "Target_SPG"],
-        )
-        period_sales["Brand_Key"] = (
-            period_sales["Brand_Rokok"]
-            .fillna("")
-            .apply(normalize_brand_key)
-        )
-        bundles_by_spg_brand = (
-            period_sales.groupby(
-                ["SPG_Key", "Brand_Key"], as_index=False
-            )["Jumlah_Bungkus"]
-            .sum()
-            .rename(columns={"Jumlah_Bungkus": "Pencapaian_Bungkus"})
-        )
-        brands_with_sales = bundles_by_spg_brand[
-            ["SPG_Key", "Brand_Key"]
-        ].drop_duplicates()
-        # Petakan setiap brand ke grup targetnya (atau dirinya sendiri jika tanpa grup)
-        def _brand_group_key(brand_key: str) -> str:
-            for rule_brand, rule in TARGET_RULES.items():
-                if normalize_brand_key(rule_brand) == brand_key:
-                    group = rule.get("group")
-                    if group:
-                        return f"GRP::{group}"
-                    break
-            return f"BRD::{brand_key}"
-
-        matching_targets = target_by_spg_brand.merge(
-            brands_with_sales,
-            on=["SPG_Key", "Brand_Key"],
-            how="inner",
-        ).copy()
-        matching_targets["Group_Key"] = matching_targets["Brand_Key"].apply(_brand_group_key)
-
-        # Satu target per grup per SPG (bukan dijumlahkan antar-brand dalam grup)
-        target_per_group = (
-            matching_targets.groupby(["SPG_Key", "Group_Key"], as_index=False)
-            .agg(Target_SPG=("Target_SPG", "max"))
-        )
-        achievement_targets = target_per_group.groupby(
-            "SPG_Key", as_index=False
-        ).agg(Target_Pencapaian=("Target_SPG", "sum"))
-
-        matching_sales = bundles_by_spg_brand.merge(
-            target_by_spg_brand[["SPG_Key", "Brand_Key"]].drop_duplicates(),
-            on=["SPG_Key", "Brand_Key"],
-            how="inner",
-        )
-        achievement_bundles = matching_sales.groupby(
-            "SPG_Key", as_index=False
-        ).agg(Pencapaian_Bungkus=("Pencapaian_Bungkus", "sum"))
-        performance = performance.merge(
-            achievement_targets, on="SPG_Key", how="left"
-        ).merge(achievement_bundles, on="SPG_Key", how="left")
-        performance["Target_Pencapaian"] = performance[
-            "Target_Pencapaian"
-        ].fillna(0)
-        performance["Pencapaian_Bungkus"] = performance[
-            "Pencapaian_Bungkus"
-        ].fillna(0)
-    else:
-        performance["Target_Pencapaian"] = performance["Target_SPG"]
-        performance["Pencapaian_Bungkus"] = performance["Omset_Bungkus"]
+    performance["Target_Pencapaian"] = performance["Target_SPG"].fillna(0)
     for column in (
         "Hari_Berjadwal",
         "Target_SPG",
@@ -4512,7 +4440,7 @@ def _build_spg_date_range_leaderboard(
     ):
         performance[column] = performance[column].fillna(0)
     performance["Pencapaian_Target_Persen"] = (
-        performance["Pencapaian_Bungkus"]
+        performance["Omset_Bungkus"]
         .div(
             performance["Target_Pencapaian"].where(
                 performance["Target_Pencapaian"] > 0
@@ -4639,10 +4567,9 @@ def _render_spg_leaderboard_podium(ranking):
 def render_admin_spg_leaderboard():
     st.markdown("## 🏆 Leaderboard SPG")
     st.caption(
-        "Pencapaian membandingkan total bungkus terjual dengan target SPG untuk "
-        "brand yang terjual pada tanggal terjadwal; target brand tanpa penjualan "
-        "tidak masuk pembagi. Omset dan konsumen menampilkan total pada rentang "
-        "tanggal yang dipilih."
+        "Pencapaian dihitung dari total bungkus terjual ÷ total target SPG "
+        "seluruh jadwal dalam rentang tanggal yang dipilih. Penjualan hanya "
+        "dihitung pada tanggal SPG memiliki jadwal."
     )
 
     sales = load_database()
@@ -4760,15 +4687,16 @@ def render_admin_spg_leaderboard():
     if not ranking.empty:
         st.markdown("### Daftar Lengkap Penilaian SPG")
         st.caption(
-            "Pencapaian dihitung dari bungkus yang dinilai ÷ target SPG yang dinilai "
-            "pada rentang tanggal terpilih."
+            "Pencapaian = total bungkus terjual ÷ total target SPG pada rentang "
+            "tanggal terpilih. Semua target terjadwal ikut dihitung, termasuk "
+            "brand yang tidak mencatat penjualan; penjualan tanpa jadwal SPG "
+            "tidak dihitung."
         )
         complete_ranking = ranking[
             [
                 "Peringkat",
                 "Nama_SPG",
                 "Omset_Bungkus",
-                "Pencapaian_Bungkus",
                 "Target_Pencapaian",
                 "Omset_Rp",
                 "Konsumen_Beli",
@@ -4779,8 +4707,7 @@ def render_admin_spg_leaderboard():
             columns={
                 "Nama_SPG": "Nama SPG",
                 "Omset_Bungkus": "Total Bungkus",
-                "Pencapaian_Bungkus": "Bungkus Dinilai",
-                "Target_Pencapaian": "Target SPG Dinilai",
+                "Target_Pencapaian": "Total Target SPG",
                 "Omset_Rp": "Total Omset",
                 "Konsumen_Beli": "Total Konsumen Beli",
                 "Hari_Berjadwal": "Hari Berjadwal",
@@ -4798,8 +4725,7 @@ def render_admin_spg_leaderboard():
                 complete_ranking,
                 columns=[
                     "Total Bungkus",
-                    "Bungkus Dinilai",
-                    "Target SPG Dinilai",
+                    "Total Target SPG",
                     "Total Konsumen Beli",
                     "Hari Berjadwal",
                 ],
