@@ -1896,8 +1896,8 @@ def render_global_styles():
         .stApp {
             --ink: #17212f;
             --ink: light-dark(#17212f, #e7ebf1);
-            --muted: #687386;
-            --muted: color-mix(in srgb, var(--ink) 64%, transparent);
+            --muted: #4b5563;
+            --muted: light-dark(#4b5563, #aab4c2);
             --line: #e5e9f0;
             --line: light-dark(rgba(23, 33, 47, 0.14), rgba(231, 235, 241, 0.16));
             --canvas: #f4f6fa;
