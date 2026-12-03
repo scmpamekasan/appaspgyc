@@ -1,4 +1,5 @@
 import copy
+from difflib import SequenceMatcher
 import hashlib
 import hmac
 import json
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import uuid
 from datetime import date, datetime, timedelta
+from difflib import SequenceMatcher
 from functools import lru_cache
 from html import escape
 from io import BytesIO
@@ -540,9 +542,25 @@ def append_new_lkk_to_master(
     kecamatan: str,
     nama_warkop: str,
     alamat: str,
+    latitude: float,
+    longitude: float,
+    allow_duplicate: bool = False,
 ) -> bool:
     """Tambahkan satu baris LKK baru ke file master tervalidasi.
-    Mengembalikan True jika berhasil, False jika duplikat atau gagal simpan."""
+    Duplikat persis hanya dapat ditambahkan setelah konfirmasi eksplisit."""
+    try:
+        latitude = float(latitude)
+        longitude = float(longitude)
+    except (TypeError, ValueError):
+        return False
+    if (
+        not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        return False
+
     df_master = load_master_lokasi_excel()
     if df_master is None:
         df_master = pd.DataFrame(
@@ -553,6 +571,14 @@ def append_new_lkk_to_master(
     c_kec = next((c for c in df_master.columns if "kec" in str(c).lower() or "wilayah" in str(c).lower()), "Kecamatan")
     c_wrk = next((c for c in df_master.columns if "warkop" in str(c).lower() or "lkk" in str(c).lower() or "nama" in str(c).lower()), "Nama Warkop / LKK")
     c_alm = next((c for c in df_master.columns if "alamat" in str(c).lower() or "address" in str(c).lower()), "Alamat Warkop / LKK")
+    c_lat = next(
+        (c for c in df_master.columns if str(c).strip().casefold() == "latitude"),
+        "Latitude",
+    )
+    c_lon = next(
+        (c for c in df_master.columns if str(c).strip().casefold() == "longitude"),
+        "Longitude",
+    )
 
     kota_cf = str(kota or "").strip().casefold()
     kec_cf = str(kecamatan or "").strip().casefold()
@@ -565,7 +591,9 @@ def append_new_lkk_to_master(
         df_master[c_kec].astype(str).str.strip().str.casefold().eq(kec_cf)
         & df_master[c_wrk].astype(str).str.strip().str.casefold().eq(wrk_cf)
     )
-    if dup.any():
+    if c_kota in df_master.columns:
+        dup &= df_master[c_kota].astype(str).str.strip().str.casefold().eq(kota_cf)
+    if dup.any() and not allow_duplicate:
         return False
 
     new_row = {
@@ -573,9 +601,50 @@ def append_new_lkk_to_master(
         c_kec: str(kecamatan).strip(),
         c_wrk: str(nama_warkop).strip(),
         c_alm: str(alamat or "-").strip() or "-",
+        c_lat: latitude,
+        c_lon: longitude,
     }
     df_master = pd.concat([df_master, pd.DataFrame([new_row])], ignore_index=True)
     return save_master_lokasi_excel(df_master)
+
+
+def find_similar_lkk_master_names(
+    df_master: pd.DataFrame,
+    nama_warkop: str,
+    kota: str,
+    kecamatan: str,
+) -> list[tuple[str, float]]:
+    """Cari nama LKK di kota/kecamatan yang sama dengan kemiripan minimal 80%."""
+    if df_master is None or df_master.empty or not nama_warkop.strip():
+        return []
+
+    required_columns = {"Kota", "Kecamatan", "Nama Warkop / LKK"}
+    if not required_columns.issubset(df_master.columns):
+        return []
+
+    def normalize_name(value: object) -> str:
+        return re.sub(r"[^\w]+", " ", str(value).casefold()).strip()
+
+    proposed = normalize_name(nama_warkop)
+    same_area = df_master[
+        df_master["Kota"].astype(str).str.strip().str.casefold()
+        .eq(str(kota).strip().casefold())
+        & df_master["Kecamatan"].astype(str).str.strip().str.casefold()
+        .eq(str(kecamatan).strip().casefold())
+    ]
+
+    matches: dict[str, tuple[str, float]] = {}
+    for existing_name in same_area["Nama Warkop / LKK"].dropna().astype(str):
+        normalized_existing = normalize_name(existing_name)
+        if not normalized_existing:
+            continue
+        similarity = SequenceMatcher(
+            None, proposed, normalized_existing, autojunk=False
+        ).ratio()
+        if similarity >= 0.8:
+            matches[normalized_existing] = (existing_name.strip(), similarity)
+
+    return sorted(matches.values(), key=lambda match: match[1], reverse=True)
     
 @st.cache_data(show_spinner=False)
 def load_warkop_titik(path: str = WARKOP_GEOJSON_FILE, mtime: int = 0) -> pd.DataFrame:
@@ -7611,20 +7680,35 @@ def run_app():
                         horizontal=True,
                         key="sup_manual_lkk_status",
                     )
-                    if manual_lkk_nama and not df_master_excel.empty and col_kec_excel and col_warkop_excel:
-                        dup_mask = (
-                            df_master_excel[col_kec_excel].astype(str).str.strip().str.casefold()
-                            == str(kecamatan_pilihan).strip().casefold()
-                        ) & (
-                            df_master_excel[col_warkop_excel].astype(str).str.strip().str.casefold()
-                            == manual_lkk_nama.casefold()
+                    if gps_available:
+                        st.caption(
+                            "Koordinat GPS saat ini: "
+                            f"{user_lat:.6f}, {user_lon:.6f} "
+                            f"(akurasi ±{akurasi_meter:.1f} m)."
                         )
-                        if dup_mask.any():
-                            st.warning(
-                                f"⚠️ LKK dengan nama **{manual_lkk_nama}** sudah ada di kecamatan "
-                                f"**{kecamatan_pilihan}**. Gunakan nama lain atau pilih dari daftar."
-                            )
+                    else:
+                        st.warning(
+                            "Aktifkan izin lokasi/GPS pada browser dan tunggu "
+                            "sampai lokasi tersedia sebelum menyimpan LKK baru."
+                        )
+                    similar_lkk_matches = find_similar_lkk_master_names(
+                        df_master_excel,
+                        manual_lkk_nama,
+                        st.session_state["kota_kab"],
+                        str(kecamatan_pilihan),
+                    )
+                    if similar_lkk_matches:
+                        matched_names = ", ".join(
+                            f"**{name}** ({similarity:.0%})"
+                            for name, similarity in similar_lkk_matches[:5]
+                        )
+                        st.warning(
+                            f"Nama **{manual_lkk_nama}** sama atau mirip dengan nama di master "
+                            f"untuk kecamatan ini: {matched_names}. Simpan hanya jika titik ini "
+                            "memang lokasi yang berbeda."
+                        )
                 else:
+                    similar_lkk_matches = []
                     status_warkop_terpilih = get_warkop_visit_status(
                         st.session_state["kota_kab"], kecamatan_pilihan, nama_warkop_manual, status_map_sup
                     )
@@ -7656,10 +7740,72 @@ def run_app():
                     f"(batas {MAX_KUNJUNGAN_LKK_PER_MINGGU}x per minggu, lintas semua supervisi)."
                 )
 
-                if st.button("🔒 Save Titik LKK (Buka Akses Input SPG)", type="primary", use_container_width=True, key="btn_save_lock_lkk"):
+                confirmation_state_key = "pending_lkk_duplicate_confirmation"
+                similarity_signature = None
+                if similar_lkk_matches:
+                    similarity_signature = (
+                        str(manual_lkk_nama).strip().casefold(),
+                        tuple(
+                            (name.casefold(), round(similarity, 4))
+                            for name, similarity in similar_lkk_matches
+                        ),
+                    )
+                pending_similarity_signature = st.session_state.get(
+                    confirmation_state_key
+                )
+                if pending_similarity_signature and (
+                    pending_similarity_signature != similarity_signature
+                ):
+                    st.session_state.pop(confirmation_state_key, None)
+                    pending_similarity_signature = None
+                confirmation_pending = (
+                    bool(similar_lkk_matches)
+                    and pending_similarity_signature == similarity_signature
+                )
+
+                if confirmation_pending:
+                    st.warning(
+                        "Apakah Anda yakin ingin menambahkan LKK baru dengan nama yang sama/mirip "
+                        "dengan data master?"
+                    )
+                    confirm_col, cancel_col = st.columns(2)
+                    with confirm_col:
+                        save_requested = st.button(
+                            "✅ Ya, tetap tambahkan",
+                            type="primary",
+                            use_container_width=True,
+                            key="btn_confirm_similar_lkk",
+                        )
+                    with cancel_col:
+                        cancel_confirmation = st.button(
+                            "Batal",
+                            use_container_width=True,
+                            key="btn_cancel_similar_lkk",
+                        )
+                    if cancel_confirmation:
+                        st.session_state.pop(confirmation_state_key, None)
+                        st.rerun()
+                else:
+                    save_requested = st.button(
+                        "🔒 Save Titik LKK (Buka Akses Input SPG)",
+                        type="primary",
+                        use_container_width=True,
+                        key="btn_save_lock_lkk",
+                    )
+
+                if save_requested:
                     if nama_warkop_manual == MANUAL_LKK_SENTINEL and not manual_lkk_nama:
                         st.error("❌ Nama LKK baru wajib diisi sebelum Save.")
+                    elif is_manual_lkk and not gps_available:
+                        st.error(
+                            "❌ Titik LKK baru belum disimpan karena lokasi GPS tidak tersedia. "
+                            "Izinkan akses lokasi lalu coba lagi."
+                        )
+                    elif similar_lkk_matches and not confirmation_pending:
+                        st.session_state[confirmation_state_key] = similarity_signature
+                        st.rerun()
                     else:
+                        st.session_state.pop(confirmation_state_key, None)
                         lock_key = (
                             str(st.session_state.get("kota_kab", "")).strip().casefold(),
                             str(kecamatan_pilihan).strip().casefold(),
@@ -7682,12 +7828,15 @@ def run_app():
                                     kecamatan=str(kecamatan_pilihan).strip(),
                                     nama_warkop=manual_lkk_nama,
                                     alamat=manual_lkk_alamat,
+                                    latitude=user_lat,
+                                    longitude=user_lon,
+                                    allow_duplicate=confirmation_pending,
                                 )
                                 if not appended:
                                     st.error(
                                         f"❌ Gagal menambahkan LKK baru. Kemungkinan nama "
-                                        f"**{manual_lkk_nama}** sudah ada di kecamatan ini, "
-                                        "atau file master tidak dapat disimpan."
+                                        f"**{manual_lkk_nama}**, GPS tidak valid, atau file "
+                                        "master tidak dapat disimpan."
                                     )
                                     st.stop()
 

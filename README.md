@@ -84,11 +84,14 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 ### Pelaporan Supervisi
 
 1. Supervisor memilih lokasi dari penugasan jadwal.
-2. Sistem mencatat jumlah kontak manual ke
+2. Saat supervisor menambahkan LKK baru, browser mengambil koordinat GPS dan
+   menyimpannya bersama titik tersebut di master lokasi. Nama yang sama atau
+   mirip dengan master akan memunculkan peringatan dan meminta konfirmasi.
+3. Sistem mencatat jumlah kontak manual ke
    `rekap_kontak_supervisi.csv`.
-3. Dashboard menggabungkan data supervisi dengan laporan SPG berdasarkan
+4. Dashboard menggabungkan data supervisi dengan laporan SPG berdasarkan
    kecamatan dan warkop/LKK.
-4. Rekap menampilkan jumlah kontak, konsumen beli, jumlah SPG, dan total bungkus.
+5. Rekap menampilkan jumlah kontak, konsumen beli, jumlah SPG, dan total bungkus.
 
 ### Template Jadwal SPG
 
