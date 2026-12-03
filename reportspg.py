@@ -1563,6 +1563,16 @@ def load_kecamatan_gdf(nm_kecamatan: str, mtime: float = 0.0):
         return None
 
 
+def _build_map_tooltip(fields: list[tuple[str, object]]) -> str:
+    rows = []
+    for label, value in fields:
+        text = "" if value is None else str(value).strip()
+        if text.casefold() in {"", "nan", "none", "<na>"}:
+            text = "-"
+        rows.append(f"<b>{escape(label)}:</b> {escape(text)}")
+    return "<br/>".join(rows)
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def build_polygon_features(kecamatan_tuple: tuple) -> list:
     """Build combined PyDeck features for the selected districts."""
@@ -1583,10 +1593,29 @@ def build_polygon_features(kecamatan_tuple: tuple) -> list:
             properties.setdefault("Kota_Wilayah", city_label)
             properties["fill_color"] = fill_color
             properties["line_color"] = line_color
+            tooltip_html = _build_map_tooltip(
+                [
+                    (
+                        "Sektor",
+                        properties.get("nm_kecamatan")
+                        or properties.get("Sektor")
+                        or properties.get("Kecamatan")
+                        or kecamatan_name,
+                    ),
+                    (
+                        "Kota",
+                        properties.get("Kota_Wilayah")
+                        or properties.get("kota_kab")
+                        or city_label,
+                    ),
+                ]
+            )
+            properties["Tooltip_HTML"] = tooltip_html
             features.append({
                 "type": "Feature",
                 "properties": properties,
                 "geometry": feature.get("geometry"),
+                "Tooltip_HTML": tooltip_html,
             })
     return features
 
@@ -3629,6 +3658,17 @@ def render_admin_map():
 
     if not df_warkop_titik.empty:
         st.caption(f"⚪ Menampilkan {len(df_warkop_titik)} titik warkop sesuai polygon sektor / kecamatan.")
+        df_warkop_titik = df_warkop_titik.copy()
+        df_warkop_titik["Tooltip_HTML"] = df_warkop_titik.apply(
+            lambda row: _build_map_tooltip(
+                [
+                    ("Nama Warkop/LKK", row["Nama"]),
+                    ("Alamat", row["Alamat"]),
+                    ("Kecamatan/Sektor", row["Sektor"]),
+                ]
+            ),
+            axis=1,
+        )
     else:
         st.caption("ℹ️ Tidak ada titik warkop yang bisa ditampilkan (cek file Excel / filter kecamatan).")
 
@@ -3657,6 +3697,32 @@ def render_admin_map():
         df_filtered_map["Koordinat_Str"] = _lat_str + ", " + _lon_str
         df_filtered_map["Link_Google_Maps"] = (
             "https://www.google.com/maps/search/?api=1&query=" + _lat_str + "," + _lon_str
+        )
+        df_filtered_map["Tooltip_HTML"] = df_filtered_map.apply(
+            lambda row: _build_map_tooltip(
+                [
+                    (
+                        "Kunjungan Ke",
+                        f"#{row['Urutan']} (Jam: {row['Jam_Label']})",
+                    ),
+                    ("Warkop/LKK", row.get("Warkop_LKK")),
+                    (
+                        "Wilayah",
+                        f"{row.get('Kota_Kab', '-')} / {row.get('Kecamatan', '-')}",
+                    ),
+                    ("Team", row.get("Promotor")),
+                    ("SPG", row.get("Nama_SPG")),
+                    ("Plat", row.get("Plat_Mobil")),
+                    (
+                        "Brand & Penjualan",
+                        f"{row.get('Brand_Rokok', '-')} "
+                        f"({row.get('Jumlah_Bungkus', '-')} bks)",
+                    ),
+                    ("Koordinat", row.get("Koordinat_Str")),
+                    ("Waktu", row.get("Waktu")),
+                ]
+            ),
+            axis=1,
         )
 
         point_palette_rgba = [
@@ -3871,58 +3937,17 @@ def render_admin_map():
         ]
         layers_gabungan = layers_list
 
-        tooltip_kunjungan = {
-            "html": (
-                "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
-                "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
-                "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
-                "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
-                "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
-                "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
-                "<b>Koordinat:</b> {Koordinat_Str}<br/>"
-                "<b>Waktu Lengkap:</b> {Waktu}"
-            ),
-            "style": {"backgroundColor": "#0F172A", "color": "white"},
-        }
-        ada_kota = not df_warkop_titik.empty and "Kota" in df_warkop_titik.columns
-        tooltip_warkop = {
-            "html": (
-                "<b>Nama:</b> {Nama}<br/>"
-                "<b>Alamat:</b> {Alamat}<br/>"
-                "<b>Sektor:</b> {Sektor}<br/>"
-                + ("<b>Kota:</b> {Kota}<br/>" if ada_kota else "")
-            ),
-            "style": {"backgroundColor": "#0F172A", "color": "white"},
-        }
-        # Tooltip gabungan: memuat semua field, baris kosong diabaikan PyDeck
-        tooltip_gabungan = {
-            "html": (
-                "<b>Nama:</b> {Nama}<br/>"
-                "<b>Alamat:</b> {Alamat}<br/>"
-                "<b>Sektor:</b> {Sektor}<br/>"
-                + ("<b>Kota:</b> {Kota}<br/>" if ada_kota else "")
-                + "<hr style='margin:4px 0;border:none;border-top:1px solid #334155;'/>"
-                "<b>Kunjungan Ke:</b> #{Urutan} (Jam: {Jam_Label})<br/>"
-                "<b>Warkop / LKK:</b> {Warkop_LKK}<br/>"
-                "<b>Wilayah / Kecamatan:</b> {Kota_Kab} / {Kecamatan}<br/>"
-                "<b>Team & SPG:</b> {Promotor} ({Nama_SPG})<br/>"
-                "<b>Plat Mobil:</b> {Plat_Mobil}<br/>"
-                "<b>Brand:</b> {Brand_Rokok} ({Jumlah_Bungkus} bks)<br/>"
-                "<b>Koordinat:</b> {Koordinat_Str}<br/>"
-                "<b>Waktu Lengkap:</b> {Waktu}"
-            ),
+        deck_tooltip = {
+            "html": "{Tooltip_HTML}",
             "style": {"backgroundColor": "#0F172A", "color": "white"},
         }
 
         if mode_tampilan == "Kunjungan SPG":
             deck_layers = layers_kunjungan
-            deck_tooltip = tooltip_kunjungan
         elif mode_tampilan == "Titik Warkop":
             deck_layers = layers_warkop
-            deck_tooltip = tooltip_warkop
         else:
             deck_layers = layers_gabungan
-            deck_tooltip = tooltip_gabungan
 
         if deck_layers:
             deck_map = pdk.Deck(
