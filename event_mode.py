@@ -1,0 +1,1773 @@
+import hashlib
+import hmac
+import json
+import math
+import os
+import secrets
+import tempfile
+import uuid
+from datetime import datetime, timedelta
+
+import pandas as pd
+import requests
+import streamlit as st
+
+
+EVENT_DATA_FILE = "data_event.json"
+PAYMENT_METHODS = ("Tunai", "QRIS")
+CHANNELS = {
+    "SPG Mobile": "mobile",
+    "Booth": "booth",
+}
+
+
+def _now_wib() -> str:
+    return (datetime.utcnow() + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _empty_store() -> dict:
+    return {"version": 1, "events": []}
+
+
+def load_event_store(path: str = EVENT_DATA_FILE) -> dict:
+    if not os.path.exists(path):
+        return _empty_store()
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            store = json.load(file)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Data Event lokal tidak dapat dibaca.") from exc
+    if (
+        not isinstance(store, dict)
+        or store.get("version") != 1
+        or not isinstance(store.get("events"), list)
+    ):
+        raise RuntimeError("Format Data Event lokal tidak valid.")
+    return store
+
+
+def save_event_store(
+    store: dict,
+    backup_callback=None,
+    path: str = EVENT_DATA_FILE,
+) -> str | None:
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(
+        dir=directory,
+        prefix=f".{os.path.basename(path)}.",
+        suffix=".tmp",
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            json.dump(store, file, ensure_ascii=False, indent=2)
+        os.replace(temporary_path, path)
+    finally:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+    if backup_callback is None:
+        return None
+    try:
+        backup_callback()
+    except Exception as exc:
+        return str(exc)
+    return None
+
+
+def backup_event_store_to_supabase(path: str = EVENT_DATA_FILE) -> None:
+    try:
+        supabase_url = st.secrets.get(
+            "SUPABASE_URL", os.environ.get("SUPABASE_URL")
+        )
+        supabase_key = st.secrets.get(
+            "SUPABASE_KEY", os.environ.get("SUPABASE_KEY")
+        )
+    except FileNotFoundError:
+        supabase_url = os.environ.get("SUPABASE_URL")
+        supabase_key = os.environ.get("SUPABASE_KEY")
+
+    if not supabase_url or not supabase_key:
+        raise RuntimeError(
+            "Konfigurasi SUPABASE_URL dan SUPABASE_KEY belum tersedia."
+        )
+
+    store = load_event_store(path)
+    try:
+        response = requests.post(
+            f"{str(supabase_url).rstrip('/')}/rest/v1/app_event_backups",
+            json={"data": store},
+            headers={
+                "apikey": supabase_key,
+                "Authorization": f"Bearer {supabase_key}",
+                "Content-Type": "application/json",
+                "Prefer": "return=minimal",
+            },
+            timeout=(10, 30),
+        )
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        raise RuntimeError(
+            f"Supabase Event backup mengembalikan HTTP {response.status_code}."
+        ) from exc
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            "Tidak dapat menghubungi Supabase untuk backup Event."
+        ) from exc
+
+
+def _pin_hash(pin: str) -> str:
+    salt = secrets.token_hex(16)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", str(pin).encode("utf-8"), bytes.fromhex(salt), 200_000
+    )
+    return f"{salt}:{derived.hex()}"
+
+
+def _team_pin_matches(team: dict, pin: str) -> bool:
+    stored_hash = str(team.get("pin_hash") or "")
+    try:
+        salt, expected_hash = stored_hash.split(":", maxsplit=1)
+        supplied_hash = hashlib.pbkdf2_hmac(
+            "sha256", str(pin).encode("utf-8"), bytes.fromhex(salt), 200_000
+        ).hex()
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(supplied_hash, expected_hash)
+
+
+def _sku(kind: str, name: str) -> str:
+    return f"{kind}:{name}"
+
+
+def _clean_text(value) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    return str(value).strip()
+
+
+def _items_by_sku(event: dict) -> dict[str, dict]:
+    items = {}
+    for brand in event.get("brands", []):
+        name = str(brand.get("name") or "").strip()
+        if name:
+            items[_sku("brand", name)] = {
+                "kind": "brand",
+                "name": name,
+                "opening_stock": int(brand.get("opening_stock", 0)),
+            }
+    for item in event.get("merchandise", []):
+        name = str(item.get("name") or "").strip()
+        if name:
+            items[_sku("merchandise", name)] = {
+                "kind": "merchandise",
+                "name": name,
+                "opening_stock": int(item.get("opening_stock", 0)),
+            }
+    return items
+
+
+def _team_issued_stock(team: dict) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for issue in team.get("stock_issues", []):
+        sku = str(issue.get("sku") or "")
+        totals[sku] = totals.get(sku, 0) + int(issue.get("quantity", 0))
+    return totals
+
+
+def _team_sales_stock(team: dict, event: dict) -> dict[str, int]:
+    brands = {
+        str(item.get("name")): item
+        for item in event.get("brands", [])
+        if item.get("name")
+    }
+    bundles = {
+        str(item.get("name")): item
+        for item in event.get("bundles", [])
+        if item.get("name")
+    }
+    totals: dict[str, int] = {}
+    for sale in team.get("sales", []):
+        quantity = int(sale.get("quantity", 0))
+        if sale.get("product_kind") == "brand":
+            sku = _sku("brand", str(sale.get("product_name") or ""))
+            totals[sku] = totals.get(sku, 0) + quantity
+        elif sale.get("product_kind") == "bundle":
+            bundle = bundles.get(str(sale.get("product_name") or ""))
+            if not bundle:
+                continue
+            for component in bundle.get("components", []):
+                sku = str(component.get("sku") or "")
+                used = quantity * int(component.get("quantity", 0))
+                totals[sku] = totals.get(sku, 0) + used
+    return totals
+
+
+def team_stock_balances(team: dict, event: dict) -> dict[str, int]:
+    issued = _team_issued_stock(team)
+    sold = _team_sales_stock(team, event)
+    returned = team.get("stock_returned", {})
+    all_skus = set(issued) | set(sold) | set(returned)
+    return {
+        sku: issued.get(sku, 0) - sold.get(sku, 0) - int(returned.get(sku, 0))
+        for sku in all_skus
+    }
+
+
+def central_stock_balances(event: dict) -> dict[str, int]:
+    items = _items_by_sku(event)
+    issued: dict[str, int] = {}
+    returned: dict[str, int] = {}
+    for team in event.get("teams", []):
+        for sku, quantity in _team_issued_stock(team).items():
+            issued[sku] = issued.get(sku, 0) + quantity
+        for sku, quantity in team.get("stock_returned", {}).items():
+            returned[sku] = returned.get(sku, 0) + int(quantity)
+    coaching: dict[str, int] = {}
+    for movement in event.get("coaching_issues", []):
+        sku = str(movement.get("sku") or "")
+        coaching[sku] = coaching.get(sku, 0) + int(movement.get("quantity", 0))
+    return {
+        sku: item["opening_stock"]
+        - issued.get(sku, 0)
+        - coaching.get(sku, 0)
+        + returned.get(sku, 0)
+        for sku, item in items.items()
+    }
+
+
+def _expected_sales(team: dict, payment_method: str) -> int:
+    return sum(
+        int(sale.get("quantity", 0)) * int(sale.get("unit_price", 0))
+        for sale in team.get("sales", [])
+        if sale.get("payment_method") == payment_method
+    )
+
+
+def _event_has_activity(event: dict) -> bool:
+    return any(
+        team.get("sales")
+        or team.get("stock_issues")
+        or team.get("cash_float_issues")
+        or team.get("requests")
+        or team.get("settlement")
+        for team in event.get("teams", [])
+    ) or bool(event.get("coaching_issues"))
+
+
+def _format_money(value: int | float) -> str:
+    return f"Rp {int(value):,}".replace(",", ".")
+
+
+def _quantity_or_amount(value, label: str, minimum: int = 0) -> int:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} harus berupa bilangan bulat.") from exc
+    if not math.isfinite(numeric) or not numeric.is_integer() or numeric < minimum:
+        raise ValueError(f"{label} harus berupa bilangan bulat minimal {minimum}.")
+    return int(numeric)
+
+
+def request_team_stock(team: dict, quantities: dict[str, int], reason: str) -> dict:
+    requested_items = {}
+    for sku, quantity in quantities.items():
+        quantity = _quantity_or_amount(quantity, "Jumlah stok")
+        if quantity:
+            requested_items[str(sku)] = quantity
+    if not requested_items:
+        raise ValueError("Isi jumlah stok yang ingin diminta.")
+    if not str(reason).strip():
+        raise ValueError("Alasan permintaan wajib diisi.")
+    request = {
+        "id": str(uuid.uuid4()),
+        "type": "stock",
+        "items": requested_items,
+        "reason": str(reason).strip(),
+        "status": "pending",
+        "requested_at": _now_wib(),
+    }
+    team.setdefault("requests", []).append(request)
+    return request
+
+
+def request_team_cash_float(team: dict, amount: int, reason: str) -> dict:
+    requested_amount = _quantity_or_amount(
+        amount, "Jumlah bon", minimum=1
+    )
+    if not str(reason).strip():
+        raise ValueError("Alasan permintaan wajib diisi.")
+    request = {
+        "id": str(uuid.uuid4()),
+        "type": "cash_float",
+        "amount": requested_amount,
+        "reason": str(reason).strip(),
+        "status": "pending",
+        "requested_at": _now_wib(),
+    }
+    team.setdefault("requests", []).append(request)
+    return request
+
+
+def resolve_team_request(
+    event: dict,
+    team: dict,
+    request_id: str,
+    approve: bool,
+    admin_note: str = "",
+) -> None:
+    request = next(
+        (
+            item
+            for item in team.get("requests", [])
+            if item.get("id") == request_id
+        ),
+        None,
+    )
+    if not request or request.get("status") != "pending":
+        raise ValueError("Permintaan tidak ditemukan atau sudah diproses.")
+
+    if approve:
+        if request.get("type") == "stock":
+            items = _items_by_sku(event)
+            quantities = request.get("items", {})
+            invalid_skus = [sku for sku in quantities if sku not in items]
+            if invalid_skus:
+                raise ValueError(
+                    "Produk yang diminta tidak lagi tersedia pada event."
+                )
+            balances = central_stock_balances(event)
+            insufficient = [
+                items[sku]["name"]
+                for sku, quantity in quantities.items()
+                if int(quantity) > balances.get(sku, 0)
+            ]
+            if insufficient:
+                raise ValueError(
+                    "Stok gudang tidak cukup untuk menyetujui: "
+                    + ", ".join(insufficient)
+                )
+            for sku, quantity in quantities.items():
+                team.setdefault("stock_issues", []).append(
+                    {
+                        "sku": sku,
+                        "quantity": int(quantity),
+                        "created_at": _now_wib(),
+                        "request_id": request["id"],
+                    }
+                )
+        elif request.get("type") == "cash_float":
+            amount = _quantity_or_amount(
+                request.get("amount"), "Jumlah bon", minimum=1
+            )
+            team.setdefault("cash_float_issues", []).append(
+                {
+                    "amount": amount,
+                    "created_at": _now_wib(),
+                    "kind": "topup",
+                    "request_id": request["id"],
+                }
+            )
+        else:
+            raise ValueError("Jenis permintaan tidak dikenali.")
+        team["settlement"] = None
+
+    request["status"] = "approved" if approve else "rejected"
+    request["resolved_at"] = _now_wib()
+    request["admin_note"] = str(admin_note).strip()
+
+
+def _persist_event(store: dict, backup_callback, path: str) -> bool:
+    try:
+        backup_error = save_event_store(store, backup_callback, path)
+    except OSError as exc:
+        st.error(f"Perubahan gagal disimpan ke penyimpanan lokal: {exc}")
+        return False
+    if backup_error:
+        st.session_state["event_backup_status"] = {
+            "ok": False,
+            "message": (
+                "Data tersimpan lokal, tetapi backup otomatis ke Supabase gagal: "
+                f"{backup_error}. Periksa koneksi/konfigurasi lalu gunakan Backup ke Supabase."
+            ),
+        }
+    else:
+        st.session_state["event_backup_status"] = {
+            "ok": True,
+            "message": "Perubahan tersimpan dan backup Supabase berhasil.",
+        }
+    return True
+
+
+def _event_sales_frame(event: dict) -> pd.DataFrame:
+    rows = []
+    for team in event.get("teams", []):
+        for sale in team.get("sales", []):
+            rows.append(
+                {
+                    "Kanal": CHANNELS.get(team.get("channel"), team.get("channel", "")),
+                    "Team": team.get("name", ""),
+                    "Produk": sale.get("product_name", ""),
+                    "Jenis": "Bundling" if sale.get("product_kind") == "bundle" else "Rokok",
+                    "Metode": sale.get("payment_method", ""),
+                    "Jumlah": int(sale.get("quantity", 0)),
+                    "Harga": int(sale.get("unit_price", 0)),
+                    "Omzet": int(sale.get("quantity", 0)) * int(sale.get("unit_price", 0)),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def _render_event_summary(event: dict) -> None:
+    sales = _event_sales_frame(event)
+    expected_cash = sum(
+        _expected_sales(team, "Tunai") for team in event.get("teams", [])
+    )
+    expected_qris = sum(
+        _expected_sales(team, "QRIS") for team in event.get("teams", [])
+    )
+    total_sales = expected_cash + expected_qris
+    stock_rows = []
+    for sku, item in _items_by_sku(event).items():
+        central = central_stock_balances(event).get(sku, 0)
+        team_remaining = sum(
+            team_stock_balances(team, event).get(sku, 0)
+            for team in event.get("teams", [])
+        )
+        sold = sum(
+            _team_sales_stock(team, event).get(sku, 0)
+            for team in event.get("teams", [])
+        )
+        coaching = sum(
+            int(move.get("quantity", 0))
+            for move in event.get("coaching_issues", [])
+            if move.get("sku") == sku
+        )
+        stock_rows.append(
+            {
+                "Item": item["name"],
+                "Jenis": "Rokok" if item["kind"] == "brand" else "Merchandise",
+                "Stok awal": item["opening_stock"],
+                "Terjual/terpakai": sold,
+                "Pembinaan": coaching,
+                "Stok gudang": central,
+                "Stok di tim": team_remaining,
+            }
+        )
+
+    cash_col, qris_col, total_col, teams_col = st.columns(4)
+    cash_col.metric("Omzet tunai", _format_money(expected_cash))
+    qris_col.metric("Omzet QRIS", _format_money(expected_qris))
+    total_col.metric("Total omzet", _format_money(total_sales))
+    teams_col.metric("Team", len(event.get("teams", [])))
+
+    if not sales.empty:
+        st.markdown("#### Penjualan per team dan kanal")
+        summary = (
+            sales.groupby(["Kanal", "Team", "Produk", "Metode"], as_index=False)
+            .agg(Jumlah=("Jumlah", "sum"), Omzet=("Omzet", "sum"))
+        )
+        st.dataframe(summary, hide_index=True, use_container_width=True)
+    else:
+        st.info("Belum ada penjualan pada event ini.")
+
+    st.markdown("#### Rekap stok")
+    st.dataframe(pd.DataFrame(stock_rows), hide_index=True, use_container_width=True)
+    if event.get("coaching_issues"):
+        st.markdown("#### Pengeluaran rokok pembinaan")
+        st.dataframe(
+            pd.DataFrame(event["coaching_issues"]),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+    reconciliation_rows = []
+    for team in event.get("teams", []):
+        settlement = team.get("settlement") or {}
+        issued_float = sum(
+            int(item.get("amount", 0))
+            for item in team.get("cash_float_issues", [])
+        )
+        reconciliation_rows.append(
+            {
+                "Team": team.get("name", ""),
+                "Kanal": CHANNELS.get(team.get("channel"), ""),
+                "Tunai seharusnya": _expected_sales(team, "Tunai"),
+                "Tunai diterima": int(settlement.get("cash_sales_received", 0)),
+                "Selisih tunai": int(settlement.get("cash_sales_received", 0))
+                - _expected_sales(team, "Tunai"),
+                "QRIS seharusnya": _expected_sales(team, "QRIS"),
+                "QRIS diterima": int(settlement.get("qris_received", 0)),
+                "Selisih QRIS": int(settlement.get("qris_received", 0))
+                - _expected_sales(team, "QRIS"),
+                "Bon dibagikan": issued_float,
+                "Bon kembali": int(settlement.get("cash_float_returned", 0)),
+                "Selisih bon": int(settlement.get("cash_float_returned", 0))
+                - issued_float,
+            }
+        )
+    if reconciliation_rows:
+        st.markdown("#### Rekonsiliasi kas")
+        st.dataframe(
+            pd.DataFrame(reconciliation_rows),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+
+def _render_event_admin(
+    store: dict,
+    brand_options: list[str],
+    backup_callback,
+    data_path: str,
+) -> None:
+    st.markdown("### Admin Event")
+    with st.expander("⚙️ Persiapan backup Supabase Event"):
+        st.caption(
+            "Jalankan SQL berikut satu kali di Supabase SQL Editor. Backup Event "
+            "disimpan terpisah dari snapshot aplikasi reguler."
+        )
+        st.code(
+            """create table if not exists public.app_event_backups (
+    id bigint generated always as identity primary key,
+    created_at timestamptz not null default now(),
+    data jsonb not null
+);
+
+alter table public.app_event_backups enable row level security;""",
+            language="sql",
+        )
+    if not store["events"]:
+        selected_event = None
+    else:
+        event_ids = [event["id"] for event in store["events"]]
+        selected_id = st.selectbox(
+            "Pilih event",
+            event_ids,
+            format_func=lambda value: next(
+                f"{item['name']} — {item['event_date']} ({'Buka' if item['status'] == 'open' else 'Ditutup'})"
+                for item in store["events"]
+                if item["id"] == value
+            ),
+            key="event_admin_selected",
+        )
+        selected_event = next(
+            event for event in store["events"] if event["id"] == selected_id
+        )
+
+    with st.expander("➕ Buat event", expanded=selected_event is None):
+        with st.form("event_create_form"):
+            name = st.text_input("Nama event", max_chars=100)
+            event_date = st.date_input("Tanggal event")
+            selected_brands = st.multiselect(
+                "Brand yang disiapkan untuk event",
+                options=sorted(set(brand_options)),
+                help="Tim hanya memilih brand yang diaktifkan admin pada event ini.",
+            )
+            extra_brands = st.text_input(
+                "Brand tambahan (pisahkan dengan koma)",
+                help="Gunakan jika brand belum ada pada master reguler.",
+            )
+            create = st.form_submit_button("Buat event", type="primary")
+        if create:
+            all_brands = list(selected_brands)
+            all_brands.extend(
+                name.strip()
+                for name in extra_brands.split(",")
+                if name.strip()
+            )
+            all_brands = list(dict.fromkeys(all_brands))
+            if not name.strip():
+                st.error("Nama event wajib diisi.")
+            elif any(
+                event["name"].strip().casefold() == name.strip().casefold()
+                and event["event_date"] == event_date.isoformat()
+                for event in store["events"]
+            ):
+                st.error("Event dengan nama dan tanggal yang sama sudah ada.")
+            else:
+                store["events"].append(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "name": name.strip(),
+                        "event_date": event_date.isoformat(),
+                        "status": "open",
+                        "created_at": _now_wib(),
+                        "brands": [
+                            {"name": item, "mobile_price": 0, "opening_stock": 0}
+                            for item in all_brands
+                        ],
+                        "merchandise": [],
+                        "bundles": [],
+                        "teams": [],
+                        "coaching_issues": [],
+                    }
+                )
+                if _persist_event(store, backup_callback, data_path):
+                    st.rerun()
+
+    if selected_event is None:
+        st.info("Buat event untuk mengatur brand, harga, stok, dan team.")
+        return
+
+    event = selected_event
+    closed = event.get("status") != "open"
+    tabs = st.tabs(["Ringkasan", "Konfigurasi", "Team & stok", "Rekonsiliasi"])
+
+    with tabs[0]:
+        _render_event_summary(event)
+        if closed:
+            st.info("Event ini sudah ditutup; penjualan dan pergerakan stok dikunci.")
+            if st.button(
+                "Buka kembali event",
+                key=f"event_reopen_{event['id']}",
+            ):
+                event["status"] = "open"
+                event.pop("closed_at", None)
+                if _persist_event(store, backup_callback, data_path):
+                    st.rerun()
+        elif st.button(
+            "Tutup event",
+            type="primary",
+            key=f"event_close_{event['id']}",
+        ):
+            unsettled = [
+                team["name"]
+                for team in event.get("teams", [])
+                if not team.get("settlement")
+            ]
+            pending_requests = [
+                f"{team['name']} ({sum(1 for request in team.get('requests', []) if request.get('status') == 'pending')} permintaan)"
+                for team in event.get("teams", [])
+                if any(
+                    request.get("status") == "pending"
+                    for request in team.get("requests", [])
+                )
+            ]
+            if not event.get("teams"):
+                st.error("Daftarkan minimal satu team sebelum menutup event.")
+            elif unsettled:
+                st.error(
+                    "Selesaikan rekonsiliasi semua team terlebih dahulu: "
+                    + ", ".join(unsettled)
+                )
+            elif pending_requests:
+                st.error(
+                    "Proses semua permintaan team sebelum menutup event: "
+                    + ", ".join(pending_requests)
+                )
+            else:
+                event["status"] = "closed"
+                event["closed_at"] = _now_wib()
+                if _persist_event(store, backup_callback, data_path):
+                    st.rerun()
+
+    with tabs[1]:
+        if closed:
+            st.info("Konfigurasi event yang ditutup hanya dapat dilihat.")
+        else:
+            st.caption(
+                "Setelah ada distribusi stok, transaksi, pembinaan, atau bon, "
+                "konfigurasi dikunci agar harga dan riwayat stok tetap konsisten."
+            )
+            if _event_has_activity(event):
+                st.warning("Konfigurasi dikunci karena event sudah memiliki aktivitas.")
+            else:
+                brand_frame = pd.DataFrame(
+                    event.get("brands", []),
+                    columns=["name", "mobile_price", "opening_stock"],
+                )
+                merchandise_frame = pd.DataFrame(
+                    event.get("merchandise", []),
+                    columns=["name", "opening_stock"],
+                )
+                with st.form(f"event_config_form_{event['id']}"):
+                    st.markdown("#### Brand dan stok awal")
+                    edited_brands = st.data_editor(
+                        brand_frame,
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        key=f"event_brands_editor_{event['id']}",
+                    )
+                    st.markdown("#### Merchandise dan stok awal")
+                    edited_merchandise = st.data_editor(
+                        merchandise_frame,
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        key=f"event_merch_editor_{event['id']}",
+                    )
+                    save_config = st.form_submit_button(
+                        "Simpan konfigurasi event",
+                        type="primary",
+                    )
+                if save_config:
+                    brands = []
+                    merchandise = []
+                    try:
+                        for row in edited_brands.to_dict("records"):
+                            item_name = _clean_text(row.get("name"))
+                            if not item_name:
+                                continue
+                            price = _quantity_or_amount(
+                                row.get("mobile_price", 0) or 0, "Harga brand"
+                            )
+                            stock = _quantity_or_amount(
+                                row.get("opening_stock", 0) or 0, "Stok awal"
+                            )
+                            brands.append(
+                                {
+                                    "name": item_name,
+                                    "mobile_price": price,
+                                    "opening_stock": stock,
+                                }
+                            )
+                        for row in edited_merchandise.to_dict("records"):
+                            item_name = _clean_text(row.get("name"))
+                            if not item_name:
+                                continue
+                            stock = _quantity_or_amount(
+                                row.get("opening_stock", 0) or 0, "Stok merchandise"
+                            )
+                            merchandise.append(
+                                {"name": item_name, "opening_stock": stock}
+                            )
+                    except (TypeError, ValueError) as exc:
+                        st.error(f"Konfigurasi tidak valid: {exc}")
+                    else:
+                        brand_names = [item["name"].casefold() for item in brands]
+                        merchandise_names = [
+                            item["name"].casefold() for item in merchandise
+                        ]
+                        if len(set(brand_names)) != len(brand_names):
+                            st.error("Nama brand tidak boleh duplikat.")
+                        elif len(set(merchandise_names)) != len(merchandise_names):
+                            st.error("Nama merchandise tidak boleh duplikat.")
+                        else:
+                            configured_skus = {
+                                _sku("brand", item["name"]) for item in brands
+                            } | {
+                                _sku("merchandise", item["name"])
+                                for item in merchandise
+                            }
+                            bundle_skus = {
+                                str(component.get("sku") or "")
+                                for bundle in event.get("bundles", [])
+                                for component in bundle.get("components", [])
+                            }
+                            removed_bundle_items = bundle_skus - configured_skus
+                            if removed_bundle_items:
+                                st.error(
+                                    "Brand/merchandise masih digunakan oleh paket booth: "
+                                    + ", ".join(sorted(removed_bundle_items))
+                                )
+                            else:
+                                event["brands"] = brands
+                                event["merchandise"] = merchandise
+                                if _persist_event(store, backup_callback, data_path):
+                                    st.rerun()
+
+            if event.get("brands") and event.get("merchandise"):
+                with st.expander("➕ Tambah paket bundling booth"):
+                    bundle_options = ["Paket baru"] + [
+                        item["name"] for item in event.get("bundles", [])
+                    ]
+                    selected_bundle_name = st.selectbox(
+                        "Pilih paket untuk dibuat atau diedit",
+                        bundle_options,
+                        key=f"event_bundle_select_{event['id']}",
+                    )
+                    selected_bundle = next(
+                        (
+                            item
+                            for item in event.get("bundles", [])
+                            if item["name"] == selected_bundle_name
+                        ),
+                        None,
+                    )
+                    sku_to_component = {
+                        _sku("brand", item["name"]): {
+                            "jenis": "Rokok",
+                            "nama_item": item["name"],
+                        }
+                        for item in event.get("brands", [])
+                    }
+                    sku_to_component.update(
+                        {
+                            _sku("merchandise", item["name"]): {
+                                "jenis": "Merchandise",
+                                "nama_item": item["name"],
+                            }
+                            for item in event.get("merchandise", [])
+                        }
+                    )
+                    component_rows = [
+                        {
+                            **sku_to_component[component["sku"]],
+                            "jumlah": int(component["quantity"]),
+                        }
+                        for component in (selected_bundle or {}).get(
+                            "components", []
+                        )
+                        if component.get("sku") in sku_to_component
+                    ]
+                    if not component_rows:
+                        component_rows = [
+                            {
+                                "jenis": "Rokok",
+                                "nama_item": event["brands"][0]["name"],
+                                "jumlah": 1,
+                            }
+                        ]
+                    item_options = [
+                        item["name"] for item in event.get("brands", [])
+                    ] + [
+                        item["name"] for item in event.get("merchandise", [])
+                    ]
+                    with st.form(f"event_bundle_form_{event['id']}"):
+                        bundle_name = st.text_input(
+                            "Nama paket",
+                            value=(
+                                selected_bundle_name
+                                if selected_bundle
+                                else ""
+                            ),
+                        )
+                        bundle_price = st.number_input(
+                            "Harga jual paket (Rp)",
+                            min_value=0,
+                            step=1000,
+                            value=int((selected_bundle or {}).get("price", 0)),
+                        )
+                        edited_components = st.data_editor(
+                            pd.DataFrame(
+                                component_rows,
+                                columns=["jenis", "nama_item", "jumlah"],
+                            ),
+                            num_rows="dynamic",
+                            column_config={
+                                "jenis": st.column_config.SelectboxColumn(
+                                    "Jenis",
+                                    options=["Rokok", "Merchandise"],
+                                    required=True,
+                                ),
+                                "nama_item": st.column_config.SelectboxColumn(
+                                    "Komponen",
+                                    options=item_options,
+                                    required=True,
+                                ),
+                                "jumlah": st.column_config.NumberColumn(
+                                    "Jumlah per paket",
+                                    min_value=1,
+                                    step=1,
+                                    required=True,
+                                ),
+                            },
+                            use_container_width=True,
+                            key=f"event_bundle_components_{event['id']}",
+                        )
+                        save_bundle = st.form_submit_button(
+                            "Simpan paket bundling",
+                            type="primary",
+                        )
+                    if save_bundle:
+                        if not bundle_name.strip():
+                            st.error("Nama paket wajib diisi.")
+                        else:
+                            components = []
+                            try:
+                                for row in edited_components.to_dict("records"):
+                                    kind = _clean_text(row.get("jenis"))
+                                    item_name = _clean_text(row.get("nama_item"))
+                                    quantity = _quantity_or_amount(
+                                        row.get("jumlah") or 0,
+                                        "Jumlah komponen",
+                                        minimum=1,
+                                    )
+                                    sku = _sku(
+                                        "brand"
+                                        if kind == "Rokok"
+                                        else "merchandise",
+                                        item_name,
+                                    )
+                                    if sku not in sku_to_component:
+                                        raise ValueError(
+                                            "Pilih komponen yang valid."
+                                        )
+                                    if quantity < 1:
+                                        raise ValueError(
+                                            "Jumlah komponen harus minimal 1."
+                                        )
+                                    components.append(
+                                        {"sku": sku, "quantity": quantity}
+                                    )
+                            except (TypeError, ValueError) as exc:
+                                st.error(f"Komponen paket tidak valid: {exc}")
+                            else:
+                                component_kinds = {
+                                    sku.split(":", 1)[0]
+                                    for sku in [
+                                        component["sku"]
+                                        for component in components
+                                    ]
+                                }
+                                if (
+                                    int(bundle_price) <= 0
+                                    or "brand" not in component_kinds
+                                    or "merchandise" not in component_kinds
+                                ):
+                                    st.error(
+                                        "Paket harus memiliki harga lebih dari nol, "
+                                        "minimal satu brand rokok dan satu merchandise."
+                                    )
+                                else:
+                                    existing = next(
+                                        (
+                                            item
+                                            for item in event.get("bundles", [])
+                                            if item["name"].casefold()
+                                            == bundle_name.strip().casefold()
+                                        ),
+                                        None,
+                                    )
+                                    if (
+                                        existing
+                                        and existing is not selected_bundle
+                                    ):
+                                        st.error(
+                                            "Nama paket sudah digunakan."
+                                        )
+                                    else:
+                                        bundle_record = {
+                                            "name": bundle_name.strip(),
+                                            "price": int(bundle_price),
+                                            "components": components,
+                                        }
+                                        if existing:
+                                            existing.update(bundle_record)
+                                        else:
+                                            event.setdefault(
+                                                "bundles", []
+                                            ).append(bundle_record)
+                                        if _persist_event(
+                                            store, backup_callback, data_path
+                                        ):
+                                            st.rerun()
+            if event.get("bundles"):
+                st.markdown("#### Paket booth")
+                st.dataframe(
+                    pd.DataFrame(
+                        [
+                            {
+                                "Nama paket": bundle["name"],
+                                "Harga": bundle["price"],
+                                "Komponen": ", ".join(
+                                    f"{component['sku']} × {component['quantity']}"
+                                    for component in bundle.get("components", [])
+                                ),
+                            }
+                            for bundle in event["bundles"]
+                        ]
+                    ),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+
+    with tabs[2]:
+        if closed:
+            st.info("Event ditutup.")
+        else:
+            with st.expander("➕ Daftarkan team Event"):
+                with st.form(f"event_team_create_{event['id']}"):
+                    team_name = st.text_input("Nama team")
+                    channel_label = st.selectbox(
+                        "Kanal penjualan", list(CHANNELS)
+                    )
+                    member_one = st.text_input("Nama anggota 1")
+                    member_two = st.text_input("Nama anggota 2")
+                    team_pin = st.text_input(
+                        "PIN login team (minimal 4 angka)",
+                        type="password",
+                        max_chars=8,
+                    )
+                    initial_float = st.number_input(
+                        "Bon uang kembalian awal (Rp)",
+                        min_value=0,
+                        step=10000,
+                    )
+                    create_team = st.form_submit_button(
+                        "Simpan team", type="primary"
+                    )
+                if create_team:
+                    if not team_name.strip() or not member_one.strip() or not member_two.strip():
+                        st.error("Nama team dan kedua anggota wajib diisi.")
+                    elif len(team_pin) < 4 or not team_pin.isdigit():
+                        st.error("PIN harus terdiri dari 4–8 angka.")
+                    elif member_one.strip().casefold() == member_two.strip().casefold():
+                        st.error("Nama kedua anggota team harus berbeda.")
+                    elif any(
+                        team["name"].casefold() == team_name.strip().casefold()
+                        for team in event.get("teams", [])
+                    ):
+                        st.error("Nama team sudah ada di event ini.")
+                    else:
+                        event.setdefault("teams", []).append(
+                            {
+                                "id": str(uuid.uuid4()),
+                                "name": team_name.strip(),
+                                "channel": CHANNELS[channel_label],
+                                "members": [member_one.strip(), member_two.strip()],
+                                "pin_hash": _pin_hash(team_pin),
+                                "stock_issues": [],
+                                "stock_returned": {},
+                                "cash_float_issues": (
+                                    [
+                                        {
+                                            "amount": int(initial_float),
+                                            "created_at": _now_wib(),
+                                            "kind": "initial",
+                                        }
+                                    ]
+                                    if initial_float
+                                    else []
+                                ),
+                                "requests": [],
+                                "sales": [],
+                                "settlement": None,
+                            }
+                        )
+                        if _persist_event(store, backup_callback, data_path):
+                            st.rerun()
+
+            teams = event.get("teams", [])
+            if not teams:
+                st.info("Daftarkan team untuk mulai mengatur stok dan bon.")
+            else:
+                team_by_id = {team["id"]: team for team in teams}
+                selected_team_id = st.selectbox(
+                    "Pilih team",
+                    list(team_by_id),
+                    format_func=lambda value: (
+                        f"{team_by_id[value]['name']} "
+                        f"({CHANNELS.get(team_by_id[value]['channel'], '')})"
+                        + (
+                            f" · {sum(1 for request in team_by_id[value].get('requests', []) if request.get('status') == 'pending')} permintaan"
+                            if any(
+                                request.get("status") == "pending"
+                                for request in team_by_id[value].get("requests", [])
+                            )
+                            else ""
+                        )
+                    ),
+                    key=f"event_stock_team_{event['id']}",
+                )
+                team = team_by_id[selected_team_id]
+                with st.expander("🔑 Atur ulang PIN login team"):
+                    with st.form(
+                        f"event_team_pin_reset_{event['id']}_{team['id']}"
+                    ):
+                        replacement_pin = st.text_input(
+                            "PIN baru (4–8 angka)",
+                            type="password",
+                            max_chars=8,
+                        )
+                        confirm_pin = st.text_input(
+                            "Ulangi PIN baru",
+                            type="password",
+                            max_chars=8,
+                        )
+                        reset_pin = st.form_submit_button("Simpan PIN baru")
+                    if reset_pin:
+                        if (
+                            len(replacement_pin) < 4
+                            or not replacement_pin.isdigit()
+                            or replacement_pin != confirm_pin
+                        ):
+                            st.error(
+                                "PIN harus 4–8 angka dan kedua isian harus sama."
+                            )
+                        else:
+                            team["pin_hash"] = _pin_hash(replacement_pin)
+                            if _persist_event(store, backup_callback, data_path):
+                                st.rerun()
+
+                pending_team_requests = [
+                    request
+                    for request in team.get("requests", [])
+                    if request.get("status") == "pending"
+                ]
+                st.markdown("#### Permintaan team")
+                if not pending_team_requests:
+                    st.caption("Tidak ada permintaan yang menunggu persetujuan.")
+                for request in pending_team_requests:
+                    with st.expander(
+                        f"{'Tambahan stok' if request.get('type') == 'stock' else 'Tambahan bon'} — {request.get('requested_at', '')}"
+                    ):
+                        if request.get("type") == "stock":
+                            requested_rows = [
+                                {
+                                    "Produk": _items_by_sku(event).get(sku, {}).get(
+                                        "name", sku
+                                    ),
+                                    "Jumlah": quantity,
+                                }
+                                for sku, quantity in request.get("items", {}).items()
+                            ]
+                            st.dataframe(
+                                pd.DataFrame(requested_rows),
+                                hide_index=True,
+                                use_container_width=True,
+                            )
+                        else:
+                            st.write(
+                                f"Jumlah bon: {_format_money(request.get('amount', 0))}"
+                            )
+                        st.caption(f"Alasan team: {request.get('reason', '-')}")
+                        with st.form(
+                            f"event_resolve_request_{event['id']}_{request['id']}"
+                        ):
+                            admin_note = st.text_input(
+                                "Catatan admin (opsional)"
+                            )
+                            approve_column, reject_column = st.columns(2)
+                            with approve_column:
+                                approve = st.form_submit_button(
+                                    "Setujui permintaan",
+                                    type="primary",
+                                )
+                            with reject_column:
+                                reject = st.form_submit_button("Tolak permintaan")
+                        if approve or reject:
+                            try:
+                                resolve_team_request(
+                                    event,
+                                    team,
+                                    request["id"],
+                                    approve=approve,
+                                    admin_note=admin_note,
+                                )
+                            except ValueError as exc:
+                                st.error(str(exc))
+                            else:
+                                if _persist_event(
+                                    store, backup_callback, data_path
+                                ):
+                                    st.rerun()
+
+                balances = central_stock_balances(event)
+                with st.form(f"event_stock_issue_{event['id']}_{team['id']}"):
+                    st.markdown("#### Distribusikan stok dari gudang")
+                    issue_values = {}
+                    for sku, item in _items_by_sku(event).items():
+                        issue_values[sku] = st.number_input(
+                            f"{item['name']} (tersedia {balances.get(sku, 0)})",
+                            min_value=0,
+                            step=1,
+                            key=f"issue_{event['id']}_{team['id']}_{sku}",
+                        )
+                    issue_stock = st.form_submit_button("Simpan distribusi stok")
+                if issue_stock:
+                    invalid = [
+                        _items_by_sku(event)[sku]["name"]
+                        for sku, quantity in issue_values.items()
+                        if quantity > balances.get(sku, 0)
+                    ]
+                    if invalid:
+                        st.error(
+                            "Stok gudang tidak cukup untuk: " + ", ".join(invalid)
+                        )
+                    elif not any(issue_values.values()):
+                        st.error("Isi jumlah stok yang akan didistribusikan.")
+                    else:
+                        for sku, quantity in issue_values.items():
+                            if quantity:
+                                team["stock_issues"].append(
+                                    {
+                                        "sku": sku,
+                                        "quantity": int(quantity),
+                                        "created_at": _now_wib(),
+                                    }
+                                )
+                        team["settlement"] = None
+                        if _persist_event(store, backup_callback, data_path):
+                            st.rerun()
+
+                with st.form(f"event_float_topup_{event['id']}_{team['id']}"):
+                    topup_amount = st.number_input(
+                        "Top-up bon uang kembalian (Rp)",
+                        min_value=0,
+                        step=10000,
+                    )
+                    add_topup = st.form_submit_button("Simpan top-up bon")
+                if add_topup:
+                    if topup_amount <= 0:
+                        st.error("Jumlah top-up bon harus lebih dari nol.")
+                    else:
+                        team["cash_float_issues"].append(
+                            {
+                                "amount": int(topup_amount),
+                                "created_at": _now_wib(),
+                                "kind": "topup",
+                            }
+                        )
+                        team["settlement"] = None
+                        if _persist_event(store, backup_callback, data_path):
+                            st.rerun()
+
+                st.markdown("#### Riwayat stok dan bon team")
+                st.write(
+                    {
+                        "Stok tersisa di team": {
+                            _items_by_sku(event).get(sku, {}).get("name", sku): qty
+                            for sku, qty in team_stock_balances(team, event).items()
+                        },
+                        "Total bon dibagikan": sum(
+                            int(item["amount"])
+                            for item in team.get("cash_float_issues", [])
+                        ),
+                    }
+                )
+
+            st.markdown("#### Pengeluaran rokok untuk pembinaan")
+            brands = event.get("brands", [])
+            if brands:
+                with st.form(f"event_coaching_{event['id']}"):
+                    brand_names = [item["name"] for item in brands]
+                    coaching_brand = st.selectbox(
+                        "Brand rokok", brand_names
+                    )
+                    coaching_quantity = st.number_input(
+                        "Jumlah bungkus", min_value=1, step=1
+                    )
+                    coaching_recipient = st.text_input(
+                        "Penerima / keterangan pembinaan"
+                    )
+                    issue_coaching = st.form_submit_button(
+                        "Catat pengeluaran pembinaan"
+                    )
+                if issue_coaching:
+                    sku = _sku("brand", coaching_brand)
+                    if coaching_quantity > central_stock_balances(event).get(sku, 0):
+                        st.error("Stok gudang tidak cukup untuk pengeluaran ini.")
+                    elif not coaching_recipient.strip():
+                        st.error("Penerima/keterangan wajib diisi.")
+                    else:
+                        event["coaching_issues"].append(
+                            {
+                                "sku": sku,
+                                "brand": coaching_brand,
+                                "quantity": int(coaching_quantity),
+                                "recipient": coaching_recipient.strip(),
+                                "created_at": _now_wib(),
+                            }
+                        )
+                        if _persist_event(store, backup_callback, data_path):
+                            st.rerun()
+
+    with tabs[3]:
+        if closed:
+            st.info(
+                "Event sudah ditutup. Untuk mengubah rekonsiliasi, buka kembali event terlebih dahulu."
+            )
+        elif not event.get("teams"):
+            st.info("Belum ada team untuk direkonsiliasi.")
+        else:
+            team_by_id = {team["id"]: team for team in event["teams"]}
+            selected_team_id = st.selectbox(
+                "Team untuk rekonsiliasi",
+                list(team_by_id),
+                format_func=lambda value: team_by_id[value]["name"],
+                key=f"event_settlement_team_{event['id']}",
+            )
+            team = team_by_id[selected_team_id]
+            st.markdown(
+                f"**Omzet tunai terhitung:** {_format_money(_expected_sales(team, 'Tunai'))}  \n"
+                f"**Omzet QRIS terhitung:** {_format_money(_expected_sales(team, 'QRIS'))}"
+            )
+            issued_float = sum(
+                int(item["amount"]) for item in team.get("cash_float_issues", [])
+            )
+            st.caption(f"Total bon uang yang sudah dibagikan: {_format_money(issued_float)}")
+            balances = team_stock_balances(team, event)
+            item_lookup = _items_by_sku(event)
+            with st.form(f"event_settlement_form_{event['id']}_{team['id']}"):
+                st.markdown("#### Hasil hitung uang dan setoran")
+                cash_received = st.number_input(
+                    "Uang hasil penjualan tunai diterima admin (Rp)",
+                    min_value=0,
+                    step=10000,
+                    value=int(
+                        (team.get("settlement") or {}).get(
+                            "cash_sales_received", 0
+                        )
+                    ),
+                )
+                qris_received = st.number_input(
+                    "Pembayaran QRIS terkonfirmasi (Rp)",
+                    min_value=0,
+                    step=10000,
+                    value=int(
+                        (team.get("settlement") or {}).get("qris_received", 0)
+                    ),
+                )
+                float_returned = st.number_input(
+                    "Bon kembalian dikembalikan (Rp)",
+                    min_value=0,
+                    step=10000,
+                    value=int(
+                        (team.get("settlement") or {}).get(
+                            "cash_float_returned", 0
+                        )
+                    ),
+                )
+                st.markdown("#### Stok sisa dikembalikan ke gudang")
+                return_values = {}
+                for sku, item in item_lookup.items():
+                    previously_returned = int(
+                        team.get("stock_returned", {}).get(sku, 0)
+                    )
+                    maximum_return = max(
+                        balances.get(sku, 0) + previously_returned, 0
+                    )
+                    return_values[sku] = st.number_input(
+                        f"{item['name']} (sisa di team {balances.get(sku, 0)})",
+                        min_value=0,
+                        max_value=maximum_return,
+                        value=min(previously_returned, maximum_return),
+                        step=1,
+                        key=f"return_{event['id']}_{team['id']}_{sku}",
+                    )
+                save_settlement = st.form_submit_button(
+                    "Simpan rekonsiliasi team",
+                    type="primary",
+                )
+            if save_settlement:
+                if float_returned > issued_float:
+                    st.error("Bon dikembalikan tidak boleh melebihi bon dibagikan.")
+                elif any(
+                    quantity
+                    > balances.get(sku, 0)
+                    + int(team.get("stock_returned", {}).get(sku, 0))
+                    for sku, quantity in return_values.items()
+                ):
+                    st.error("Jumlah stok kembali melebihi stok yang tersisa di team.")
+                else:
+                    team["stock_returned"] = {
+                        sku: int(quantity)
+                        for sku, quantity in return_values.items()
+                        if quantity
+                    }
+                    team["settlement"] = {
+                        "cash_sales_received": int(cash_received),
+                        "qris_received": int(qris_received),
+                        "cash_float_returned": int(float_returned),
+                        "stock_returned": team["stock_returned"],
+                        "saved_at": _now_wib(),
+                    }
+                    if _persist_event(store, backup_callback, data_path):
+                        st.rerun()
+
+            settlement = team.get("settlement")
+            if settlement:
+                cash_difference = int(settlement["cash_sales_received"]) - _expected_sales(
+                    team, "Tunai"
+                )
+                qris_difference = int(settlement["qris_received"]) - _expected_sales(
+                    team, "QRIS"
+                )
+                float_difference = int(settlement["cash_float_returned"]) - issued_float
+                st.markdown("#### Selisih yang perlu ditinjau")
+                st.write(
+                    {
+                        "Selisih uang tunai": _format_money(cash_difference),
+                        "Selisih QRIS": _format_money(qris_difference),
+                        "Selisih bon": _format_money(float_difference),
+                    }
+                )
+
+
+def render_event_page(
+    *,
+    brand_options: list[str],
+    verify_admin,
+    backup_callback,
+    home_callback=None,
+    data_path: str = EVENT_DATA_FILE,
+) -> None:
+    st.title("🎪 Penjualan Rokok Event")
+    st.caption(
+        "Halaman Event berdiri sendiri dan tidak memakai jadwal, geotag, "
+        "atau batasan brand SPG reguler."
+    )
+    with st.sidebar:
+        if st.button("⬅️ Kembali ke aplikasi reguler", use_container_width=True):
+            for key in ("event_logged_in", "event_team_id", "event_id", "event_role"):
+                st.session_state.pop(key, None)
+            if home_callback:
+                home_callback()
+            else:
+                st.query_params.clear()
+                st.rerun()
+
+    try:
+        store = load_event_store(data_path)
+    except RuntimeError as exc:
+        st.error(str(exc))
+        st.stop()
+    backup_status = st.session_state.pop("event_backup_status", None)
+    if backup_status:
+        if backup_status["ok"]:
+            st.success(backup_status["message"])
+        else:
+            st.warning(backup_status["message"])
+
+    if (
+        st.session_state.get("event_logged_in")
+        and st.session_state.get("event_role") == "admin"
+    ):
+        if st.button("Keluar dari Admin Event", key="event_admin_logout"):
+            for key in ("event_logged_in", "event_team_id", "event_id", "event_role"):
+                st.session_state.pop(key, None)
+            st.rerun()
+        _render_event_admin(
+            store,
+            brand_options,
+            backup_callback,
+            data_path,
+        )
+        return
+
+    if (
+        st.session_state.get("event_logged_in")
+        and st.session_state.get("event_role") == "team"
+    ):
+        event = next(
+            (
+                item
+                for item in store["events"]
+                if item.get("id") == st.session_state.get("event_id")
+            ),
+            None,
+        )
+        team = (
+            next(
+                (
+                    item
+                    for item in event.get("teams", [])
+                    if item.get("id") == st.session_state.get("event_team_id")
+                ),
+                None,
+            )
+            if event
+            else None
+        )
+        if (
+            st.session_state.get("event_role") != "team"
+            or not event
+            or not team
+            or event.get("status") != "open"
+        ):
+            st.session_state.pop("event_logged_in", None)
+            st.session_state.pop("event_team_id", None)
+            st.session_state.pop("event_id", None)
+            st.session_state.pop("event_role", None)
+            st.rerun()
+
+        st.markdown(
+            f"**Event:** {event['name']} · **Team:** {team['name']} · "
+            f"**Kanal:** {CHANNELS.get(team['channel'], team['channel'])}"
+        )
+        st.caption("Anggota: " + " & ".join(team.get("members", [])))
+        if st.button("Keluar dari Event", key="event_team_logout"):
+            for key in ("event_logged_in", "event_team_id", "event_id", "event_role"):
+                st.session_state.pop(key, None)
+            st.rerun()
+
+        balances = team_stock_balances(team, event)
+        items = _items_by_sku(event)
+        st.markdown("#### Stok yang tersedia pada team")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Produk": items.get(sku, {}).get("name", sku),
+                        "Sisa": quantity,
+                    }
+                    for sku, quantity in balances.items()
+                ]
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+        with st.expander("📦 Minta tambahan stok dari admin"):
+            with st.form(f"event_stock_request_{event['id']}_{team['id']}"):
+                stock_request_values = {
+                    sku: st.number_input(
+                        f"{item['name']} (stok team: {balances.get(sku, 0)})",
+                        min_value=0,
+                        step=1,
+                        key=f"request_stock_{event['id']}_{team['id']}_{sku}",
+                    )
+                    for sku, item in items.items()
+                }
+                stock_request_reason = st.text_input(
+                    "Alasan meminta stok", max_chars=250
+                )
+                submit_stock_request = st.form_submit_button(
+                    "Kirim permintaan stok"
+                )
+            if submit_stock_request:
+                try:
+                    request_team_stock(
+                        team, stock_request_values, stock_request_reason
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    if _persist_event(store, backup_callback, data_path):
+                        st.rerun()
+
+        with st.expander("💵 Minta tambahan bon uang kembalian dari admin"):
+            with st.form(f"event_cash_request_{event['id']}_{team['id']}"):
+                cash_request_amount = st.number_input(
+                    "Jumlah bon yang dibutuhkan (Rp)",
+                    min_value=0,
+                    step=10000,
+                )
+                cash_request_reason = st.text_input(
+                    "Alasan meminta tambahan bon", max_chars=250
+                )
+                submit_cash_request = st.form_submit_button(
+                    "Kirim permintaan bon"
+                )
+            if submit_cash_request:
+                try:
+                    request_team_cash_float(
+                        team, cash_request_amount, cash_request_reason
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    if _persist_event(store, backup_callback, data_path):
+                        st.rerun()
+
+        team_requests = team.get("requests", [])
+        if team_requests:
+            st.markdown("#### Status permintaan ke admin")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Jenis": (
+                                "Tambahan stok"
+                                if request.get("type") == "stock"
+                                else "Tambahan bon"
+                            ),
+                            "Permintaan": (
+                                ", ".join(
+                                    f"{items.get(sku, {}).get('name', sku)} × {quantity}"
+                                    for sku, quantity in request.get("items", {}).items()
+                                )
+                                if request.get("type") == "stock"
+                                else _format_money(request.get("amount", 0))
+                            ),
+                            "Alasan": request.get("reason", ""),
+                            "Status": {
+                                "pending": "Menunggu admin",
+                                "approved": "Disetujui",
+                                "rejected": "Ditolak",
+                            }.get(request.get("status"), request.get("status", "")),
+                            "Catatan admin": request.get("admin_note", ""),
+                        }
+                        for request in reversed(team_requests)
+                    ]
+                ),
+                hide_index=True,
+                use_container_width=True,
+            )
+
+        if team.get("channel") == "mobile":
+            products = [
+                {
+                    "kind": "brand",
+                    "name": item["name"],
+                    "price": int(item["mobile_price"]),
+                    "stock_sku": _sku("brand", item["name"]),
+                }
+                for item in event.get("brands", [])
+                if int(item.get("mobile_price", 0)) > 0
+            ]
+        else:
+            products = [
+                {
+                    "kind": "bundle",
+                    "name": item["name"],
+                    "price": int(item["price"]),
+                    "components": item.get("components", []),
+                }
+                for item in event.get("bundles", [])
+                if int(item.get("price", 0)) > 0
+                and item.get("components")
+            ]
+        if not products:
+            st.info(
+                "Admin belum mengaktifkan produk dengan harga valid untuk kanal team ini."
+            )
+            return
+
+        with st.form(f"event_sales_form_{event['id']}_{team['id']}"):
+            st.markdown("#### Catat jumlah penjualan")
+            quantities: dict[tuple[str, str], int] = {}
+            for product in products:
+                if product["kind"] == "brand":
+                    available = balances.get(product["stock_sku"], 0)
+                else:
+                    available = (
+                        min(
+                            balances.get(component["sku"], 0)
+                            // int(component["quantity"])
+                            for component in product["components"]
+                            if int(component.get("quantity", 0)) > 0
+                        )
+                        if product["components"]
+                        else 0
+                    )
+                st.markdown(
+                    f"**{product['name']}** — {_format_money(product['price'])} "
+                    f"(maksimum stok: {max(available, 0)})"
+                )
+                for method in PAYMENT_METHODS:
+                    quantities[(product["name"], method)] = st.number_input(
+                        f"{product['name']} — {method}",
+                        min_value=0,
+                        max_value=max(available, 0),
+                        step=1,
+                        key=(
+                            f"sale_{event['id']}_{team['id']}_"
+                            f"{product['name']}_{method}"
+                        ),
+                    )
+            submit_sales = st.form_submit_button(
+                "Simpan penjualan", type="primary"
+            )
+        if submit_sales:
+            if not any(quantities.values()):
+                st.error("Masukkan jumlah penjualan terlebih dahulu.")
+            else:
+                proposed: dict[str, int] = {}
+                product_lookup = {
+                    item["name"]: item for item in products
+                }
+                for (product_name, _), quantity in quantities.items():
+                    product = product_lookup[product_name]
+                    if product["kind"] == "brand":
+                        sku = product["stock_sku"]
+                        proposed[sku] = proposed.get(sku, 0) + quantity
+                    else:
+                        for component in product["components"]:
+                            sku = component["sku"]
+                            proposed[sku] = proposed.get(sku, 0) + (
+                                quantity * int(component["quantity"])
+                            )
+                insufficient = [
+                    items.get(sku, {}).get("name", sku)
+                    for sku, quantity in proposed.items()
+                    if quantity > balances.get(sku, 0)
+                ]
+                if insufficient:
+                    st.error(
+                        "Stok team tidak cukup untuk: " + ", ".join(insufficient)
+                    )
+                else:
+                    for (product_name, method), quantity in quantities.items():
+                        if not quantity:
+                            continue
+                        product = product_lookup[product_name]
+                        team["sales"].append(
+                            {
+                                "id": str(uuid.uuid4()),
+                                "created_at": _now_wib(),
+                                "product_kind": product["kind"],
+                                "product_name": product_name,
+                                "quantity": int(quantity),
+                                "payment_method": method,
+                                "unit_price": int(product["price"]),
+                            }
+                        )
+                    team["settlement"] = None
+                    if _persist_event(store, backup_callback, data_path):
+                        st.rerun()
+
+        sales = _event_sales_frame(event)
+        team_sales = sales[sales["Team"] == team["name"]] if not sales.empty else sales
+        st.markdown("#### Riwayat penjualan team")
+        if team_sales.empty:
+            st.info("Belum ada penjualan tersimpan.")
+        else:
+            st.dataframe(team_sales, hide_index=True, use_container_width=True)
+        return
+
+    role = st.radio(
+        "Pilih akses",
+        ["Team Event", "Admin Event"],
+        horizontal=True,
+        key="event_login_role_choice",
+    )
+    if role == "Admin Event":
+        with st.form("event_admin_login"):
+            password = st.text_input("Password Admin", type="password")
+            login_admin = st.form_submit_button(
+                "Masuk Admin Event", type="primary"
+            )
+        if login_admin:
+            if verify_admin(password):
+                st.session_state["event_logged_in"] = True
+                st.session_state["event_role"] = "admin"
+                st.rerun()
+            st.error("Password admin salah atau belum dikonfigurasi.")
+        return
+
+    open_events = [
+        event for event in store["events"] if event.get("status") == "open"
+    ]
+    if not open_events:
+        st.info("Belum ada event yang dibuka oleh admin.")
+        return
+
+    event_id = st.selectbox(
+        "Pilih event",
+        [event["id"] for event in open_events],
+        format_func=lambda value: next(
+            f"{event['name']} — {event['event_date']}"
+            for event in open_events
+            if event["id"] == value
+        ),
+    )
+    event = next(item for item in open_events if item["id"] == event_id)
+    teams = event.get("teams", [])
+    if not teams:
+        st.info("Admin belum mendaftarkan team untuk event ini.")
+        return
+    team_by_id = {team["id"]: team for team in teams}
+    team_id = st.selectbox(
+        "Pilih team",
+        list(team_by_id),
+        format_func=lambda value: (
+            f"{team_by_id[value]['name']} "
+            f"({CHANNELS.get(team_by_id[value]['channel'], '')})"
+        ),
+    )
+    with st.form("event_team_login"):
+        pin = st.text_input("PIN team", type="password", max_chars=8)
+        login_team = st.form_submit_button(
+            "Masuk ke penjualan Event", type="primary"
+        )
+    if login_team:
+        if _team_pin_matches(team_by_id[team_id], pin):
+            st.session_state["event_logged_in"] = True
+            st.session_state["event_role"] = "team"
+            st.session_state["event_id"] = event_id
+            st.session_state["event_team_id"] = team_id
+            st.rerun()
+        else:
+            st.error("PIN team salah.")
