@@ -97,8 +97,9 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 
 ### Penjualan Event
 
-1. Buka halaman **Penjualan Event** dari navigasi Streamlit. Halaman Python-nya
-   terpisah dari `reportspg.py` dan dari login/penjualan SPG reguler.
+1. Navigasi Streamlit menampilkan **SPG Reguler** dan **Penjualan Event**; sidebar
+   dimulai dalam keadaan tertutup. Halaman Event terpisah dari `reportspg.py` dan
+   dari login/penjualan SPG reguler.
 2. Admin masuk dengan password admin, membuat event, mengatur harga mobile per
    brand, stok awal, merchandise, paket bundling booth, dua anggota tiap team, PIN,
    dan bon kembalian awal.

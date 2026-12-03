@@ -26,7 +26,7 @@ st.set_page_config(
     page_title="YC Agency | Laporan & Monitoring SPG",
     page_icon="📝",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 from schedule_entry import (
@@ -8748,4 +8748,20 @@ def render_admin_page(admin_view: str):
 
 
 if __name__ == "__main__":
-    run_app()
+    page = st.navigation(
+        [
+            st.Page(
+                "pages/SPG_Reguler.py",
+                title="SPG Reguler",
+                icon="📝",
+                default=True,
+            ),
+            st.Page(
+                "pages/Penjualan_Event.py",
+                title="Penjualan Event",
+                icon="🎪",
+            ),
+        ],
+        position="sidebar",
+    )
+    page.run()

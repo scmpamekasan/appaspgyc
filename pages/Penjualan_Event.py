@@ -11,6 +11,7 @@ st.set_page_config(
     page_title="Penjualan Event | YC Agency",
     page_icon="🎪",
     layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
 
@@ -49,5 +50,5 @@ render_event_page(
     brand_options=_load_brand_options(),
     verify_admin=_verify_admin_password,
     backup_callback=backup_event_store_to_supabase,
-    home_callback=lambda: st.switch_page("reportspg.py"),
+    home_callback=lambda: st.switch_page("pages/SPG_Reguler.py"),
 )
