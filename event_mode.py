@@ -1427,8 +1427,51 @@ def _render_event_summary(event: dict) -> None:
     else:
         st.info("Belum ada laporan penjualan pada event ini.")
 
-    st.markdown("#### Rekap stok")
-    st.dataframe(pd.DataFrame(stock_rows), hide_index=True, use_container_width=True)
+    for label, title in (
+        ("Rokok", "#### Rekap stok rokok"),
+        ("Merchandise", "#### Rekap stok merchandise"),
+    ):
+        rows = [row for row in stock_rows if row["Jenis"] == label]
+        if rows:
+            st.markdown(title)
+            st.dataframe(
+                pd.DataFrame(rows).drop(columns=["Jenis"]),
+                hide_index=True,
+                use_container_width=True,
+            )
+
+    inventory_rows = _team_inventory_summary_rows(event)
+    for kind, title in (
+        ("Rokok", "#### Rincian stok rokok per SPG/team"),
+        ("Merchandise", "#### Rincian stok merchandise per SPG/team"),
+    ):
+        rows = [row for row in inventory_rows if row["Jenis"] == kind]
+        if rows:
+            st.markdown(title)
+            st.dataframe(
+                pd.DataFrame(rows).drop(columns=["Jenis"]),
+                hide_index=True,
+                use_container_width=True,
+            )
+    if not inventory_rows:
+        st.info("Belum ada rincian team dan stok yang dibagikan.")
+
+    if event.get("coaching_issues"):
+        st.markdown("#### Pengeluaran rokok pembinaan")
+        st.dataframe(
+            pd.DataFrame(event["coaching_issues"]),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+    reconciliation_rows = _team_settlement_summary_rows(event)
+    if reconciliation_rows:
+        st.markdown("#### Rekap setoran & pengembalian bon per SPG/team")
+        st.dataframe(
+            pd.DataFrame(reconciliation_rows),
+            hide_index=True,
+            use_container_width=True,
+        )
 
 
 def _pending_event_requests(event: dict) -> list[tuple[dict, dict]]:
@@ -1534,32 +1577,6 @@ def _render_pending_event_request_notifications(
             )
     else:
         st.success("Tidak ada permintaan stok atau bon yang menunggu.")
-    inventory_rows = _team_inventory_summary_rows(event)
-    st.markdown("#### Rincian stok per SPG/team")
-    if inventory_rows:
-        st.dataframe(
-            pd.DataFrame(inventory_rows),
-            hide_index=True,
-            use_container_width=True,
-        )
-    else:
-        st.info("Belum ada rincian team dan stok yang dibagikan.")
-    if event.get("coaching_issues"):
-        st.markdown("#### Pengeluaran rokok pembinaan")
-        st.dataframe(
-            pd.DataFrame(event["coaching_issues"]),
-            hide_index=True,
-            use_container_width=True,
-        )
-
-    reconciliation_rows = _team_settlement_summary_rows(event)
-    if reconciliation_rows:
-        st.markdown("#### Rekap setoran & pengembalian bon per SPG/team")
-        st.dataframe(
-            pd.DataFrame(reconciliation_rows),
-            hide_index=True,
-            use_container_width=True,
-        )
 
 
 def _render_event_admin(
