@@ -4285,9 +4285,16 @@ def _get_spg_schedule_data():
             )
             for brand in brand_names:
                 brand_key = normalize_brand_key(brand)
-                target_key = (spg_key, work_date, brand_key)
-                if target_key in shift_targets:
-                    continue
+                target_group = get_brand_target_rule(brand).get("group")
+                if target_group == "Black_Siro_Kuro":
+                    target_group = "Black_Matcha"
+                target_key = (
+                    spg_key,
+                    work_date,
+                    f"GRP::{target_group}"
+                    if target_group
+                    else f"BRD::{brand_key}",
+                )
                 try:
                     target_spg = max(
                         0,
@@ -4297,7 +4304,10 @@ def _get_spg_schedule_data():
                     )
                 except (TypeError, ValueError):
                     target_spg = 0
-                shift_targets[target_key] = target_spg
+                shift_targets[target_key] = max(
+                    shift_targets.get(target_key, 0),
+                    target_spg,
+                )
 
     shift_day_columns = [
         "SPG_Key",
@@ -4308,7 +4318,7 @@ def _get_spg_schedule_data():
     target_columns = ["SPG_Key", "Tanggal", "Target_SPG"]
     if not shift_days:
         scheduled_days = pd.DataFrame(
-            columns=[*shift_day_columns, "Target_SPG", "Target_Per_Brand"]
+            columns=[*shift_day_columns, "Target_SPG", "Target_Per_Group"]
         )
         weekly_shifts = pd.DataFrame(
             columns=["Minggu_Akhir", "SPG_Key", "Nama_SPG", "Jumlah_Shift"]
@@ -4320,16 +4330,16 @@ def _get_spg_schedule_data():
         {
             "SPG_Key": spg_key,
             "Tanggal": work_date,
-            "Brand_Key": brand_key,
+            "Target_Group_Key": target_group_key,
             "Target_SPG": target,
         }
-        for (spg_key, work_date, brand_key), target in shift_targets.items()
+        for (spg_key, work_date, target_group_key), target in shift_targets.items()
     ]
     target_by_day = pd.DataFrame(target_rows, columns=target_columns)
-    target_per_brand = {}
+    target_per_group = {}
     for row in target_rows:
         day_key = (row["SPG_Key"], row["Tanggal"])
-        target_per_brand.setdefault(day_key, {})[row["Brand_Key"]] = row[
+        target_per_group.setdefault(day_key, {})[row["Target_Group_Key"]] = row[
             "Target_SPG"
         ]
     if not target_by_day.empty:
@@ -4344,8 +4354,8 @@ def _get_spg_schedule_data():
     else:
         scheduled_days["Target_SPG"] = 0
     scheduled_days["Target_SPG"] = scheduled_days["Target_SPG"].fillna(0)
-    scheduled_days["Target_Per_Brand"] = [
-        target_per_brand.get((row["SPG_Key"], row["Tanggal"]), {})
+    scheduled_days["Target_Per_Group"] = [
+        target_per_group.get((row["SPG_Key"], row["Tanggal"]), {})
         for _, row in scheduled_days.iterrows()
     ]
 
@@ -4569,7 +4579,8 @@ def render_admin_spg_leaderboard():
     st.caption(
         "Pencapaian dihitung dari total bungkus terjual ÷ total target SPG "
         "seluruh jadwal dalam rentang tanggal yang dipilih. Penjualan hanya "
-        "dihitung pada tanggal SPG memiliki jadwal."
+        "dihitung pada tanggal SPG memiliki jadwal. Target grup merek yang sama "
+        "dihitung satu kali per SPG per shift."
     )
 
     sales = load_database()
@@ -4689,8 +4700,8 @@ def render_admin_spg_leaderboard():
         st.caption(
             "Pencapaian = total bungkus terjual ÷ total target SPG pada rentang "
             "tanggal terpilih. Semua target terjadwal ikut dihitung, termasuk "
-            "brand yang tidak mencatat penjualan; penjualan tanpa jadwal SPG "
-            "tidak dihitung."
+            "grup brand tanpa penjualan; target grup yang sama tidak digandakan "
+            "dalam satu shift, dan penjualan tanpa jadwal SPG tidak dihitung."
         )
         complete_ranking = ranking[
             [
