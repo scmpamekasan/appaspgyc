@@ -2862,6 +2862,82 @@ def _get_brand_filter_options(sales: pd.DataFrame) -> list[str]:
     return sorted(unique_brands.values(), key=str.casefold)
 
 
+def _render_sales_grouped_bar_chart(
+    sales: pd.DataFrame,
+    category_column: str,
+    category_label: str,
+    category_order: list[str] | None = None,
+    date_category: bool = False,
+) -> None:
+    import altair as alt
+
+    chart_sales = sales[
+        [category_column, "Brand_Rokok", "Jumlah_Bungkus"]
+    ].copy()
+    if date_category:
+        chart_sales["_Chart_Category"] = chart_sales[category_column].map(
+            lambda value: value.strftime("%d-%m-%Y")
+        )
+        category_order = (
+            chart_sales[[category_column]]
+            .drop_duplicates()
+            .sort_values(category_column)[category_column]
+            .map(lambda value: value.strftime("%d-%m-%Y"))
+            .tolist()
+        )
+    else:
+        chart_sales["_Chart_Category"] = (
+            chart_sales[category_column].fillna("").astype(str).str.strip()
+        )
+
+    chart_sales["Brand_Rokok"] = (
+        chart_sales["Brand_Rokok"].fillna("").astype(str).str.strip()
+    )
+    missing_brand = chart_sales["Brand_Rokok"].str.casefold().isin(
+        {"", "-", "nan", "none"}
+    )
+    chart_sales.loc[missing_brand, "Brand_Rokok"] = "(Tidak Diisi)"
+    chart_sales["Jumlah_Bungkus"] = pd.to_numeric(
+        chart_sales["Jumlah_Bungkus"], errors="coerce"
+    ).fillna(0)
+    chart = (
+        chart_sales.groupby(
+            ["_Chart_Category", "Brand_Rokok"],
+            as_index=False,
+            dropna=False,
+        )["Jumlah_Bungkus"]
+        .sum()
+    )
+    if category_order is None:
+        category_order = sorted(chart["_Chart_Category"].unique())
+    brand_order = sorted(chart["Brand_Rokok"].unique(), key=str.casefold)
+    sales_chart = (
+        alt.Chart(chart)
+        .mark_bar()
+        .encode(
+            x=alt.X(
+                "_Chart_Category:N",
+                title=category_label,
+                sort=category_order,
+                axis=alt.Axis(labelAngle=-45),
+            ),
+            xOffset=alt.XOffset("Brand_Rokok:N", sort=brand_order),
+            y=alt.Y("Jumlah_Bungkus:Q", title="Jumlah Bungkus"),
+            color=alt.Color("Brand_Rokok:N", title="Merek", sort=brand_order),
+            tooltip=[
+                alt.Tooltip("_Chart_Category:N", title=category_label),
+                alt.Tooltip("Brand_Rokok:N", title="Merek"),
+                alt.Tooltip(
+                    "Jumlah_Bungkus:Q",
+                    title="Jumlah Bungkus",
+                    format=",",
+                ),
+            ],
+        )
+    )
+    st.altair_chart(sales_chart, use_container_width=True)
+
+
 def _get_spg_filter_options(
     sales: pd.DataFrame,
     scheduled_days: pd.DataFrame,
@@ -2956,80 +3032,11 @@ def render_admin_dashboard():
                     "yang dipilih."
                 )
             else:
-                import altair as alt
-
-                chart_sales = sales[
-                    ["Tanggal_Date", "Brand_Rokok", "Jumlah_Bungkus"]
-                ].copy()
-                chart_sales["Brand_Rokok"] = (
-                    chart_sales["Brand_Rokok"].fillna("").astype(str).str.strip()
-                )
-                missing_brand = chart_sales["Brand_Rokok"].str.casefold().isin(
-                    {"", "-", "nan", "none"}
-                )
-                chart_sales.loc[missing_brand, "Brand_Rokok"] = "(Tidak Diisi)"
-                chart_sales["Jumlah_Bungkus"] = pd.to_numeric(
-                    chart_sales["Jumlah_Bungkus"], errors="coerce"
-                ).fillna(0)
-                chart = (
-                    chart_sales.groupby(
-                        ["Tanggal_Date", "Brand_Rokok"],
-                        as_index=False,
-                        dropna=False,
-                    )["Jumlah_Bungkus"]
-                    .sum()
-                    .sort_values(["Tanggal_Date", "Brand_Rokok"])
-                )
-                chart["Tanggal"] = chart["Tanggal_Date"].map(
-                    lambda value: value.strftime("%d-%m-%Y")
-                )
-                date_order = (
-                    chart[["Tanggal_Date", "Tanggal"]]
-                    .drop_duplicates()
-                    .sort_values("Tanggal_Date")["Tanggal"]
-                    .tolist()
-                )
-                brand_order = sorted(
-                    chart["Brand_Rokok"].unique(),
-                    key=str.casefold,
-                )
-                sales_chart = (
-                    alt.Chart(chart)
-                    .mark_bar()
-                    .encode(
-                        x=alt.X(
-                            "Tanggal:N",
-                            title="Tanggal",
-                            sort=date_order,
-                            axis=alt.Axis(labelAngle=-45),
-                        ),
-                        xOffset=alt.XOffset(
-                            "Brand_Rokok:N",
-                            sort=brand_order,
-                        ),
-                        y=alt.Y(
-                            "Jumlah_Bungkus:Q",
-                            title="Jumlah Bungkus",
-                        ),
-                        color=alt.Color(
-                            "Brand_Rokok:N",
-                            title="Merek",
-                            sort=brand_order,
-                        ),
-                        tooltip=[
-                            alt.Tooltip("Tanggal:N", title="Tanggal"),
-                            alt.Tooltip("Brand_Rokok:N", title="Merek"),
-                            alt.Tooltip(
-                                "Jumlah_Bungkus:Q",
-                                title="Jumlah Bungkus",
-                                format=",",
-                            ),
-                        ],
-                    )
-                )
-                st.altair_chart(
-                    sales_chart,
-                    use_container_width=True,
+                _render_sales_grouped_bar_chart(
+                    sales,
+                    category_column="Tanggal_Date",
+                    category_label="Tanggal",
+                    date_category=True,
                 )
 
     if not st.toggle(
@@ -4962,11 +4969,133 @@ def render_admin_spg_leaderboard():
         st.rerun()
 
 
+def _render_today_team_sales(today: date) -> None:
+    st.markdown("---")
+    st.markdown("### 📊 Hasil Penjualan Team Hari Ini")
+    st.caption(
+        "Ringkasan ini hanya mencakup team yang memiliki jadwal aktif hari ini."
+    )
+
+    scheduled_slots = get_scheduled_slots_for_date(today)
+    scheduled_teams = {}
+    for slot in scheduled_slots:
+        team_name = str(slot.get("team", "") or "").strip()
+        team_key = " ".join(team_name.casefold().split())
+        if team_key and team_key not in {"-", "nan", "none"}:
+            scheduled_teams.setdefault(team_key, team_name)
+    team_names = sorted(scheduled_teams.values(), key=str.casefold)
+    if not team_names:
+        st.info("Tidak ada team yang terjadwal hari ini.")
+        return
+
+    sales = load_admin_dashboard_sales()
+    if sales.empty:
+        today_sales = sales.copy()
+    else:
+        today_sales = sales[sales["Tanggal_Date"] == today].copy()
+        today_sales["_Team_Key"] = (
+            today_sales["Promotor"]
+            .fillna("")
+            .astype(str)
+            .map(lambda name: " ".join(name.casefold().split()))
+        )
+        today_sales = today_sales[
+            today_sales["_Team_Key"].isin(scheduled_teams)
+        ].copy()
+        today_sales["Team_Hari_Ini"] = today_sales["_Team_Key"].map(
+            scheduled_teams
+        )
+
+    total_packs = int(today_sales["Jumlah_Bungkus"].sum())
+    target_total = 0
+    if not today_sales.empty:
+        target_groups = (
+            today_sales.groupby(
+                ["Team_Hari_Ini", "Kota_Kab", "Brand_Rokok"],
+                dropna=False,
+            )
+            .size()
+            .reset_index(name="Jumlah_Entry")
+        )
+        target_groups["Brand_Rokok_Clean"] = target_groups[
+            "Brand_Rokok"
+        ].apply(clean_brand_target_name)
+        target_groups = target_groups.drop_duplicates(
+            ["Team_Hari_Ini", "Kota_Kab", "Brand_Rokok_Clean"]
+        )
+        target_total = int(
+            target_groups["Brand_Rokok_Clean"]
+            .apply(lambda brand: get_target_for_brand(brand, "target_team", 50))
+            .sum()
+        )
+    achievement = int(total_packs / target_total * 100) if target_total else 0
+    range_label = today.strftime("%d-%m-%Y")
+
+    metric_columns = st.columns(4)
+    metrics = [
+        (f"{total_packs:,} bks", "Omset Hari Ini"),
+        (f"{target_total:,} bks", "Target Team Hari Ini"),
+        (f"{achievement}%", "Pencapaian Hari Ini"),
+        (f"{len(today_sales):,}", "Konsumen Beli Hari Ini"),
+    ]
+    for column, (value, label) in zip(metric_columns, metrics):
+        with column:
+            render_dashboard_card(
+                f"""
+                <div>
+                    <div class="card-value">{value}</div>
+                    <div class="card-subtext">{range_label}</div>
+                </div>""",
+                label,
+            )
+
+    team_totals = (
+        today_sales.groupby("Team_Hari_Ini", as_index=False)
+        .agg(
+            Jumlah_Bungkus=("Jumlah_Bungkus", "sum"),
+            Transaksi=("Jumlah_Bungkus", "size"),
+        )
+        if not today_sales.empty
+        else pd.DataFrame(
+            columns=["Team_Hari_Ini", "Jumlah_Bungkus", "Transaksi"]
+        )
+    )
+    team_summary = pd.DataFrame({"Team": team_names}).merge(
+        team_totals,
+        left_on="Team",
+        right_on="Team_Hari_Ini",
+        how="left",
+    )
+    team_summary[["Jumlah_Bungkus", "Transaksi"]] = (
+        team_summary[["Jumlah_Bungkus", "Transaksi"]]
+        .fillna(0)
+        .astype(int)
+    )
+    st.markdown("#### Ringkasan Penjualan per Team")
+    st.dataframe(
+        team_summary[["Team", "Jumlah_Bungkus", "Transaksi"]],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.markdown("#### Grafik Penjualan per Team dan Merek")
+    if today_sales.empty:
+        st.info("Belum ada transaksi penjualan dari team terjadwal hari ini.")
+    else:
+        _render_sales_grouped_bar_chart(
+            today_sales,
+            category_column="Team_Hari_Ini",
+            category_label="Team",
+            category_order=team_names,
+        )
+
+
 def render_admin_today_schedule():
     today = (datetime.utcnow() + timedelta(hours=7)).date()
     st.markdown("## 📅 Jadwal Hari Ini")
     st.caption(f"Jadwal team dan detail penugasan untuk {today.strftime('%d-%m-%Y')}.")
     render_today_schedule_editor(today)
+    _render_today_team_sales(today)
 
     if st.button("⬅️ Kembali ke Dashboard", key="btn_back_admin_today"):
         st.session_state["admin_view"] = "Dashboard"
