@@ -476,10 +476,20 @@ class EventModeTests(unittest.TestCase):
         ana = team["spg_records"]["Ana"]
         budi = team["spg_records"]["Budi"]
         ana["closing_report"] = build_team_sales_report(
-            event, ana, {"brand:Rokok A": 2}, {}, 2000
+            event,
+            ana,
+            {"brand:Rokok A": 2, "merchandise:Tumbler": 0},
+            {},
+            2000,
+            cash_amount=0,
         )
         budi["closing_report"] = build_team_sales_report(
-            event, budi, {"brand:Rokok A": 4}, {}, 0
+            event,
+            budi,
+            {"brand:Rokok A": 4, "merchandise:Tumbler": 1},
+            {},
+            0,
+            cash_amount=0,
         )
         ana["settlement"] = {
             "cash_sales_received": 0,
@@ -509,8 +519,16 @@ class EventModeTests(unittest.TestCase):
             and row["Item"] == "Rokok A"
         )
         self.assertEqual(ana_inventory["Terjual satuan"], 2)
+        self.assertEqual(ana_inventory["Merchandise keluar"], 0)
         self.assertEqual(ana_inventory["Dikembalikan"], 1)
         self.assertEqual(ana_inventory["Sisa di team"], 1)
+        ana_merchandise = next(
+            row
+            for row in inventory_rows
+            if row["Team"] == "Mobile A / Ana"
+            and row["Item"] == "Tumbler"
+        )
+        self.assertEqual(ana_merchandise["Merchandise keluar"], 1)
 
         with self.assertRaisesRegex(ValueError, "belum cukup untuk dibagikan"):
             allocate_team_resources_to_spgs(
@@ -613,6 +631,7 @@ class EventModeTests(unittest.TestCase):
             {"brand:Brand A": 3, "brand:Brand B": 2},
             {},
             qris_amount=10000,
+            cash_amount=7000,
         )
 
         self.assertEqual(report["sold_stock"], {
@@ -623,8 +642,20 @@ class EventModeTests(unittest.TestCase):
         self.assertEqual(report["expected_total"], 17000)
         self.assertEqual(report["cash_reported"], 7000)
         self.assertEqual(report["qris_reported"], 10000)
+        self.assertTrue(report["payment_matches"])
+        self.assertEqual(report["cash_counted"], 7000)
         self.assertEqual(report["closing_stock"]["brand:Brand A"], 3)
         self.assertEqual(report["closing_stock"]["brand:Brand B"], 2)
+        mismatch_report = build_team_sales_report(
+            event,
+            team,
+            {"brand:Brand A": 3, "brand:Brand B": 2},
+            {},
+            qris_amount=10000,
+            cash_amount=6999,
+        )
+        self.assertFalse(mismatch_report["payment_matches"])
+        self.assertEqual(mismatch_report["cash_difference"], -1)
         team["closing_report"] = report
         self.assertEqual(team_stock_balances(team, event), {
             "brand:Brand A": 3,
@@ -639,6 +670,7 @@ class EventModeTests(unittest.TestCase):
             {"brand:Brand A": 4, "brand:Brand B": 2},
             {},
             qris_amount=10000,
+            cash_amount=6000,
         )
         team["closing_report"] = revised_report
         self.assertEqual(revised_report["expected_total"], 16000)
@@ -792,6 +824,7 @@ class EventModeTests(unittest.TestCase):
             {"brand:Rokok A": 6},
             {},
             qris_amount=1000,
+            cash_amount=3000,
         )
         event["teams"] = [team]
         request = request_team_stock(
@@ -804,6 +837,7 @@ class EventModeTests(unittest.TestCase):
             {"brand:Rokok A": 5},
             {},
             qris_amount=2000,
+            cash_amount=5000,
         )
 
         self.assertEqual(team["closing_report"]["cash_reported"], 2000)

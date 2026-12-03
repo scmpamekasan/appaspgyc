@@ -117,15 +117,15 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    persetujuan yang sama. Setelah disetujui, team Mobile membagikan stok dan bon
    tersebut kepada masing-masing SPG; stok yang belum dibagikan tetap tercatat
    sebagai saldo team.
-5. Di akhir penjualan, setiap SPG Mobile memasukkan stok akhir, QRIS, dan tunai
-   secara terpisah. Booth tetap memakai satu laporan gabungan. Booth memasukkan
-   stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung
+5. Di akhir penjualan, setiap SPG Mobile memasukkan stok akhir rokok dan
+   merchandise, total QRIS kumulatif, serta jumlah uang tunai fisik kumulatif.
+   Laporan Mobile hanya dapat dikirim jika QRIS ditambah tunai aktual sama dengan
+   omzet yang dihitung sistem. Booth tetap memakai satu laporan gabungan dengan
+   input stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung
    komponen paket memakai harga paket. Rokok yang terjual di luar paket dihitung
-   dari selisih stok dan memakai harga mobile. Setiap SPG lalu memasukkan total
-   QRIS; sistem menampilkan total
-   penjualan dan tunai yang harus disetor. Laporan hanya dapat dikirim jika jumlah
-   QRIS tidak melebihi omzet, sehingga tunai+QRIS selalu sama dengan total penjualan.
-   SPG dapat merevisi laporannya sebelum admin menyelesaikan rekonsiliasi.
+   dari selisih stok dan memakai harga mobile. Sistem menampilkan tunai yang
+   seharusnya disetor dan selisihnya untuk laporan Mobile. SPG dapat merevisi
+   laporannya sebelum admin menyelesaikan rekonsiliasi.
    Tidak perlu mencatat transaksi satu per satu.
 6. Ringkasan admin menampilkan rincian stok awal/tambahan yang dibawa tiap SPG
    Mobile (Booth tetap gabungan), jumlah rokok terjual satuan/paket, merchandise

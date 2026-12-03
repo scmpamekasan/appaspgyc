@@ -466,6 +466,11 @@ def _team_inventory_summary_rows(event: dict) -> list[dict]:
                                 if item["kind"] == "brand"
                                 else 0
                             ),
+                            "Merchandise keluar": (
+                                max(0, sold.get(sku, 0) - bundle_quantity)
+                                if item["kind"] == "merchandise"
+                                else 0
+                            ),
                             "Dikembalikan": int(returned.get(sku, 0)),
                             "Sisa di team": remaining.get(sku, 0),
                         }
@@ -494,6 +499,11 @@ def _team_inventory_summary_rows(event: dict) -> list[dict]:
                         "Terjual satuan": (
                             max(0, sold.get(sku, 0) - bundle_quantity)
                             if item["kind"] == "brand"
+                            else 0
+                        ),
+                        "Merchandise keluar": (
+                            max(0, sold.get(sku, 0) - bundle_quantity)
+                            if item["kind"] == "merchandise"
                             else 0
                         ),
                         "Dikembalikan": int(returned.get(sku, 0)),
@@ -757,6 +767,7 @@ def build_team_sales_report(
     closing_stock: dict[str, int],
     bundle_quantities: dict[str, int],
     qris_amount: int,
+    cash_amount: int | None = None,
 ) -> dict:
     items = _items_by_sku(event)
     previous_report = team.get("closing_report") or {}
@@ -770,54 +781,57 @@ def build_team_sales_report(
     brand_skus = {
         sku for sku, item in items.items() if item.get("kind") == "brand"
     }
-    submitted_brand_skus = set(closing_stock)
-    if submitted_brand_skus - brand_skus:
-        raise ValueError("Stok akhir berisi brand yang tidak terdaftar pada event.")
-    brand_closing = {
-        sku: _quantity_or_amount(
-            closing_stock.get(sku, 0), "Sisa stok rokok"
-        )
-        for sku in brand_skus
+    mobile = team.get("channel") == "mobile"
+    allowed_closing_skus = set(items) if mobile else brand_skus
+    if set(closing_stock) - allowed_closing_skus:
+        raise ValueError("Stok akhir berisi item yang tidak terdaftar pada event.")
+    closing_values = {}
+    closing_skus = items if mobile else {
+        sku: item for sku, item in items.items() if sku in brand_skus
     }
-    for sku, quantity in brand_closing.items():
+    for sku, item in closing_skus.items():
+        quantity = _quantity_or_amount(
+            closing_stock.get(sku, available.get(sku, 0) if mobile else 0),
+            "Sisa stok",
+        )
         if quantity > available.get(sku, 0):
             raise ValueError(
-                f"Sisa {items[sku]['name']} melebihi stok team yang dibagikan."
+                f"Sisa {item['name']} melebihi stok team yang dibagikan."
             )
+        closing_values[sku] = quantity
 
     sold_stock: dict[str, int] = {}
     products = []
     expected_sales = 0
-    if team.get("channel") == "mobile":
+    if mobile:
         prices = {
             _sku("brand", str(brand.get("name") or "")): int(
                 brand.get("mobile_price", 0)
             )
             for brand in event.get("brands", [])
         }
-        for sku in brand_skus:
-            sold_quantity = available.get(sku, 0) - brand_closing[sku]
+        for sku, item in items.items():
+            sold_quantity = available.get(sku, 0) - closing_values[sku]
             if sold_quantity <= 0:
                 continue
-            price = prices.get(sku, 0)
-            if price <= 0:
-                raise ValueError(
-                    f"Harga mobile {items[sku]['name']} belum diatur admin."
-                )
             sold_stock[sku] = sold_quantity
-            products.append(
-                {
-                    "kind": "brand",
-                    "name": items[sku]["name"],
-                    "quantity": sold_quantity,
-                    "unit_price": price,
-                }
-            )
-            expected_sales += sold_quantity * price
-        closing_items = dict(brand_closing)
-        for sku, quantity in available.items():
-            if sku not in brand_skus:
-                closing_items[sku] = quantity
+            if item.get("kind") == "brand":
+                price = prices.get(sku, 0)
+                if price <= 0:
+                    raise ValueError(
+                        f"Harga mobile {item['name']} belum diatur admin."
+                    )
+                products.append(
+                    {
+                        "kind": "brand",
+                        "name": item["name"],
+                        "quantity": sold_quantity,
+                        "unit_price": price,
+                    }
+                )
+                expected_sales += sold_quantity * price
+        closing_items = dict(available)
+        closing_items.update(closing_values)
     else:
         bundles = {
             str(bundle.get("name") or ""): bundle
@@ -864,12 +878,12 @@ def build_team_sales_report(
         }
         for sku in brand_skus:
             expected_closing = available.get(sku, 0) - sold_stock.get(sku, 0)
-            if brand_closing[sku] > expected_closing:
+            if closing_values[sku] > expected_closing:
                 raise ValueError(
                     f"Sisa {items[sku]['name']} melebihi stok setelah komponen "
                     "paket dihitung; periksa jumlah paket atau stok akhir."
                 )
-            loose_quantity = expected_closing - brand_closing[sku]
+            loose_quantity = expected_closing - closing_values[sku]
             if loose_quantity:
                 price = prices.get(sku, 0)
                 if price <= 0:
@@ -906,12 +920,19 @@ def build_team_sales_report(
         )
         + expected_sales
     )
-    cash_total = expected_total - qris_total
-    if cash_total < archived_cash:
+    expected_cash_total = expected_total - qris_total
+    if expected_cash_total < archived_cash:
         raise ValueError(
             "Nominal QRIS melebihi total penjualan setelah memperhitungkan "
             "laporan sebelumnya."
         )
+    if mobile and cash_amount is None:
+        raise ValueError("Jumlah tunai aktual wajib dimasukkan untuk laporan Mobile.")
+    cash_total = (
+        _quantity_or_amount(cash_amount, "Jumlah tunai aktual")
+        if mobile
+        else expected_cash_total
+    )
 
     return {
         "available_stock": available,
@@ -920,6 +941,10 @@ def build_team_sales_report(
         "products": products,
         "expected_sales": expected_sales,
         "expected_total": expected_total,
+        "cash_counted": cash_total,
+        "cash_expected": expected_cash_total,
+        "cash_difference": cash_total - expected_cash_total,
+        "payment_matches": cash_total + qris_total == expected_total,
         "cash_reported": cash_total - archived_cash,
         "qris_reported": qris_total - archived_qris,
         "saved_at": _now_wib(),
@@ -3156,6 +3181,16 @@ def render_event_page(
                 or sku in closing_report.get("closing_stock", {})
             )
         }
+        team_report_items = (
+            {
+                sku: item
+                for sku, item in items.items()
+                if available_stock.get(sku, 0) > 0
+                or sku in closing_report.get("closing_stock", {})
+            }
+            if team.get("channel") == "mobile"
+            else team_brands
+        )
         team_bundles = [
             bundle
             for bundle in event.get("bundles", [])
@@ -3193,10 +3228,17 @@ def render_event_page(
                 if closing_report
                 else "#### Laporan stok akhir dan penjualan"
             )
-            st.caption(
-                "Masukkan stok akhir untuk menghitung total penjualan. "
-                "Setelah QRIS diisi, sistem menghitung tunai yang harus disetor."
-            )
+            st.caption("Masukkan stok akhir untuk menghitung total penjualan.")
+            if team.get("channel") == "mobile":
+                st.caption(
+                    "Masukkan total QRIS dan tunai fisik kumulatif. "
+                    "Keduanya harus sama dengan total penjualan agar laporan "
+                    "dapat dikirim."
+                )
+            else:
+                st.caption(
+                    "Setelah QRIS diisi, sistem menghitung tunai yang harus disetor."
+                )
             if team.get("channel") == "booth":
                 st.caption(
                     "Rokok yang terjual di luar paket dihitung dari selisih stok "
@@ -3209,14 +3251,18 @@ def render_event_page(
                 st.session_state[edit_key] = False
                 st.rerun()
 
-            st.markdown("##### Sisa stok rokok")
+            st.markdown(
+                "##### Sisa stok rokok & merchandise"
+                if team.get("channel") == "mobile"
+                else "##### Sisa stok rokok"
+            )
             closing_stock = {}
             closing_columns = (
                 st.columns(2)
                 if team.get("channel") == "mobile"
                 else [st.container()]
             )
-            for index, (sku, item) in enumerate(team_brands.items()):
+            for index, (sku, item) in enumerate(team_report_items.items()):
                 with closing_columns[index % len(closing_columns)]:
                     default_stock = int(
                         closing_report.get("closing_stock", {}).get(
@@ -3264,6 +3310,30 @@ def render_event_page(
                     f"{len(team.get('sales_reports', []))}"
                 ),
             )
+            cash_amount = None
+            if team.get("channel") == "mobile":
+                previous_cash_counted = closing_report.get("cash_counted")
+                if previous_cash_counted is None:
+                    archived_cash, _ = _archived_reported_payments(team)
+                    previous_cash_counted = (
+                        archived_cash + int(closing_report.get("cash_reported", 0))
+                        if closing_report
+                        else 0
+                    )
+                cash_amount = st.number_input(
+                    "Total uang tunai aktual sampai saat ini (Rp)",
+                    min_value=0,
+                    value=int(previous_cash_counted),
+                    step=10000,
+                    key=(
+                        f"cash_report_{event['id']}_{team['id']}_"
+                        f"{len(team.get('sales_reports', []))}"
+                    ),
+                    help=(
+                        "Masukkan jumlah uang tunai fisik kumulatif yang benar-benar "
+                        "ada, bukan jumlah tunai yang dihitung sistem."
+                    ),
+                )
             report_preview = None
             try:
                 report_preview = build_team_sales_report(
@@ -3272,6 +3342,7 @@ def render_event_page(
                     closing_stock,
                     bundle_quantities,
                     qris_amount,
+                    cash_amount=cash_amount,
                 )
             except ValueError as exc:
                 st.error(str(exc))
@@ -3291,47 +3362,84 @@ def render_event_page(
                                 for product in loose_sales
                             )
                         )
-                total_cash = (
-                    _archived_reported_payments(team)[0]
-                    + report_preview["cash_reported"]
-                )
-                st.info(
-                    f"**Total penjualan yang harus disetor:** "
-                    f"{_format_money(report_preview['expected_total'])}\n\n"
-                    f"**QRIS yang dimasukkan:** {_format_money(qris_amount)}\n\n"
-                    f"**Uang tunai yang harus disetor:** "
-                    f"{_format_money(total_cash)}"
-                )
-                st.caption(
-                    "Pastikan jumlah QRIS dan tunai sesuai sebelum mengirim. "
-                    "Laporan tidak dapat disimpan jika QRIS melebihi omzet."
-                )
+                if team.get("channel") == "mobile":
+                    cash_expected = report_preview["cash_expected"]
+                    cash_counted = report_preview["cash_counted"]
+                    cash_difference = report_preview["cash_difference"]
+                    st.write(
+                        {
+                            "Total penjualan": _format_money(
+                                report_preview["expected_total"]
+                            ),
+                            "QRIS kumulatif": _format_money(qris_amount),
+                            "Tunai aktual kumulatif": _format_money(cash_counted),
+                            "Tunai seharusnya": _format_money(cash_expected),
+                            "Selisih tunai": _format_money(cash_difference),
+                        }
+                    )
+                    if report_preview["payment_matches"]:
+                        st.success(
+                            "QRIS + tunai aktual sama dengan total penjualan."
+                        )
+                    else:
+                        st.error(
+                            "QRIS + tunai aktual harus sama dengan total penjualan. "
+                            "Perbaiki nominal sebelum mengirim laporan."
+                        )
+                else:
+                    total_cash = (
+                        _archived_reported_payments(team)[0]
+                        + report_preview["cash_reported"]
+                    )
+                    st.info(
+                        f"**Total penjualan yang harus disetor:** "
+                        f"{_format_money(report_preview['expected_total'])}\n\n"
+                        f"**QRIS yang dimasukkan:** {_format_money(qris_amount)}\n\n"
+                        f"**Uang tunai yang harus disetor:** "
+                        f"{_format_money(total_cash)}"
+                    )
+                    st.caption(
+                        "Pastikan jumlah QRIS dan tunai sesuai sebelum mengirim. "
+                        "Laporan tidak dapat disimpan jika QRIS melebihi omzet."
+                    )
 
             submit_report = st.button(
                 "Konfirmasi & kirim laporan",
                 type="primary",
-                disabled=report_preview is None,
+                disabled=(
+                    report_preview is None
+                    or (
+                        team.get("channel") == "mobile"
+                        and not report_preview["payment_matches"]
+                    )
+                ),
                 key=f"submit_sales_report_{event['id']}_{team['id']}",
             )
             if submit_report and report_preview:
-                team["closing_report"] = report_preview
-                cumulative_returns = dict(team.get("stock_returned", {}))
-                current_returns = _current_stock_returns(team)
-                for sku, quantity in current_returns.items():
-                    cumulative_returns[sku] = max(
-                        0,
-                        int(cumulative_returns.get(sku, 0)) - int(quantity),
+                if not report_preview["payment_matches"]:
+                    st.error(
+                        "Laporan tidak dapat disimpan: QRIS + tunai aktual "
+                        "belum sama dengan total penjualan."
                     )
-                team["stock_returned"] = {
-                    sku: quantity
-                    for sku, quantity in cumulative_returns.items()
-                    if quantity
-                }
-                team["stock_returned_current"] = {}
-                team["settlement"] = None
-                if _persist_event(store, backup_callback, data_path):
-                    st.session_state[edit_key] = False
-                    st.rerun()
+                else:
+                    team["closing_report"] = report_preview
+                    cumulative_returns = dict(team.get("stock_returned", {}))
+                    current_returns = _current_stock_returns(team)
+                    for sku, quantity in current_returns.items():
+                        cumulative_returns[sku] = max(
+                            0,
+                            int(cumulative_returns.get(sku, 0)) - int(quantity),
+                        )
+                    team["stock_returned"] = {
+                        sku: quantity
+                        for sku, quantity in cumulative_returns.items()
+                        if quantity
+                    }
+                    team["stock_returned_current"] = {}
+                    team["settlement"] = None
+                    if _persist_event(store, backup_callback, data_path):
+                        st.session_state[edit_key] = False
+                        st.rerun()
 
         team_sales = _event_sales_frame(event)
         report_subject_name = (
