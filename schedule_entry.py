@@ -55,7 +55,8 @@ DEFAULT_HARGA_KONSUMEN = {
     "LA Ice Mangoboost 16": 36000,
     "LA Bold 20": 36000,
     "LA Bold 16": 40000,
-    
+    "LA Bold 16 - Venue Shamrock": 31000,
+    "LA Bold 20 - Venue Shamrock": 40000,
 }
 
 EXPECTED_COLUMNS = [
@@ -127,7 +128,8 @@ DEFAULT_BRANDS = [
     "LA Ice Mangoboost 16",
     "LA Bold 16",
     "LA Bold 20",
-    
+    "LA Bold 16 - Venue Shamrock",
+    "LA Bold 20 - Venue Shamrock",
 ]
 DEFAULT_SPGS = ["Nanda"]
 DEFAULT_PLATS = ["-"]
@@ -150,7 +152,8 @@ DEFAULT_TARGET_RULES = {
     "LA Ice Mangoboost 16": {"target_spg": 40, "target_team": 80, "group": "LA_Family"},
     "LA Bold 16": {"target_spg": 40, "target_team": 80, "group": "Bold_Family"},
     "LA Bold 20": {"target_spg": 40, "target_team": 80, "group": "Bold_Family"},
-    
+    "LA Bold 16 - Venue Shamrock": {"target_spg": 25, "target_team": 50, "group": "Venue_Shamrock"},
+    "LA Bold 20 - Venue Shamrock": {"target_spg": 25, "target_team": 50, "group": "Venue_Shamrock"},
 }
 
 TARGET_GROUP_LABELS = {
@@ -160,7 +163,7 @@ TARGET_GROUP_LABELS = {
     "Forte": "Forte (Gabungan)",
     "LA_Family": "LA (Gabungan)",
     "Bold_Family": "Bold (Gabungan)",
-    
+    "Venue_Shamrock": "Venue Shamrock (Gabungan)",
 }
 TARGET_GROUP_OPTIONS = {
     "": "Tidak digabungkan",
@@ -170,6 +173,7 @@ TARGET_GROUP_OPTIONS = {
     "Forte": TARGET_GROUP_LABELS["Forte"],
     "LA_Family": TARGET_GROUP_LABELS["LA_Family"],
     "Bold_Family": TARGET_GROUP_LABELS["Bold_Family"],
+    "Venue_Shamrock": TARGET_GROUP_LABELS["Venue_Shamrock"],
 }
 
 # Source: core/storage.py
@@ -801,6 +805,8 @@ DEFAULT_BRANDS = [
     "LA Ice Mangoboost 16",
     "LA Bold 16",
     "LA Bold 20",
+    "LA Bold 16 - Venue Shamrock",
+    "LA Bold 20 - Venue Shamrock",
 ]
 
 FLAT_SCHEDULE_REQUIRED_COLS = {
