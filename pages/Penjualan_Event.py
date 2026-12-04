@@ -4,6 +4,9 @@ import os
 
 import streamlit as st
 
+import event_mode
+st.caption(f"Loaded event_mode from: {event_mode.__file__}")
+
 from event_mode import backup_event_store_to_supabase, render_event_page
 
 
