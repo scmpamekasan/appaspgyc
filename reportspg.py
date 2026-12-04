@@ -80,6 +80,8 @@ DEFAULT_HARGA_KONSUMEN = {
     "Djarum 76 Aksara": 16000,
     "Black Matcha Siro": 23000,
     "Black Matcha Kuro": 23000,
+    "LA Bold 16 - Venue Shamrock": 31000,
+    "LA Bold 20 - Venue Shamrock": 40000,
 }
 
 EXPECTED_COLUMNS = [
@@ -154,6 +156,8 @@ DEFAULT_BRANDS = [
     "LA Ice Mangoboost 16",
     "LA Bold 16",
     "LA Bold 20",
+    "LA Bold 16 - Venue Shamrock",
+    "LA Bold 20 - Venue Shamrock",
 ]
 DEFAULT_SPGS = ["Nanda"]
 DEFAULT_PLATS = ["L 1234 ABC"]
@@ -176,6 +180,8 @@ DEFAULT_TARGET_RULES = {
     "LA Ice Mangoboost 16": {"target_spg": 40, "target_team": 80, "group": "LA_Family"},
     "LA Bold 16": {"target_spg": 40, "target_team": 80, "group": "Bold_Family"},
     "LA Bold 20": {"target_spg": 40, "target_team": 80, "group": "Bold_Family"},
+    "LA Bold 16 - Venue Shamrock": {"target_spg": 25, "target_team": 50, "group": "Venue_Shamrock"},
+    "LA Bold 20 - Venue Shamrock": {"target_spg": 25, "target_team": 50, "group": "Venue_Shamrock"},
 }
 
 TARGET_GROUP_LABELS = {
@@ -185,6 +191,7 @@ TARGET_GROUP_LABELS = {
     "Forte": "Forte (Gabungan)",
     "LA_Family": "LA (Gabungan)",
     "Bold_Family": "Bold (Gabungan)",
+    "Venue_Shamrock": "Venue Shamrock (Gabungan)",
 }
 TARGET_GROUP_OPTIONS = {
     "": "Tidak digabungkan",
@@ -194,6 +201,7 @@ TARGET_GROUP_OPTIONS = {
     "Forte": TARGET_GROUP_LABELS["Forte"],
     "LA_Family": TARGET_GROUP_LABELS["LA_Family"],
     "Bold_Family": TARGET_GROUP_LABELS["Bold_Family"],
+    "Venue_Shamrock": TARGET_GROUP_LABELS["Venue_Shamrock"],
 }
 
 # Source: core/storage.py
@@ -1411,6 +1419,22 @@ def get_schedule_team_names() -> list[str]:
         if name.casefold() not in seen:
             seen.add(name.casefold())
             names.append(name)
+    return names
+
+
+def _merge_login_team_names(team_mapping, scheduled_team_names) -> list[str]:
+    candidates = list(team_mapping.values()) if isinstance(team_mapping, dict) else []
+    candidates.extend(scheduled_team_names or [])
+
+    names = []
+    seen = set()
+    for candidate in candidates:
+        name = normalize_text(candidate)
+        key = " ".join(name.casefold().split())
+        if not name or key in {"-", "nan", "none"} or key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
     return names
 
 
@@ -7241,11 +7265,10 @@ def run_app():
                 st.rerun()
 
         team_name_mapping = load_master_team_names()
-        list_team = [
-            team_name_mapping[f"Team SPG {i}"]
-            for i in range(1, 21)
-            if team_name_mapping[f"Team SPG {i}"]
-        ]
+        list_team = _merge_login_team_names(
+            team_name_mapping,
+            get_schedule_team_names(),
+        )
         akses_cfg_login = load_master_akses()
 
         if st.session_state["login_mode"] == "Rekapitulasi":
