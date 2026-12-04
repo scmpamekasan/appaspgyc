@@ -198,6 +198,7 @@ def get_latest_event_backup() -> dict:
         raise RuntimeError("Isi backup Event Supabase tidak valid.")
     return backup
 
+
 def _pin_hash(pin: str) -> str:
     salt = secrets.token_hex(16)
     derived = hashlib.pbkdf2_hmac(
@@ -255,6 +256,26 @@ def _team_issued_stock(team: dict) -> dict[str, int]:
         sku = str(issue.get("sku") or "")
         totals[sku] = totals.get(sku, 0) + int(issue.get("quantity", 0))
     return totals
+
+
+def _team_total_issued_stock(team: dict) -> dict[str, int]:
+    totals = _team_issued_stock(team)
+    for record in team.get("spg_records", {}).values():
+        for sku, quantity in _team_issued_stock(record).items():
+            totals[sku] = totals.get(sku, 0) + quantity
+    return totals
+
+
+def _team_total_issued_float(team: dict) -> int:
+    own_float = sum(
+        int(issue.get("amount", 0)) for issue in team.get("cash_float_issues", [])
+    )
+    member_float = sum(
+        int(issue.get("amount", 0))
+        for record in team.get("spg_records", {}).values()
+        for issue in record.get("cash_float_issues", [])
+    )
+    return own_float + member_float
 
 
 def _new_spg_record(name: str) -> dict:
@@ -326,11 +347,6 @@ def _team_issued_stock_breakdown(team: dict) -> dict[str, tuple[int, int]]:
 
 
 def _legacy_team_sales_stock(team: dict, event: dict) -> dict[str, int]:
-    brands = {
-        str(item.get("name")): item
-        for item in event.get("brands", [])
-        if item.get("name")
-    }
     bundles = {
         str(item.get("name")): item
         for item in event.get("bundles", [])
@@ -570,136 +586,72 @@ def _team_inventory_summary_rows(event: dict) -> list[dict]:
 def _team_settlement_summary_rows(event: dict) -> list[dict]:
     rows = []
     for team in event.get("teams", []):
-        member_records = team.get("spg_records", {})
-        subjects = (
-            [
-                (record, f"{team.get('name', '')} / {member}")
-                for member, record in member_records.items()
-            ]
-            if team.get("channel") == "mobile" and member_records
-            else [(team, team.get("name", ""))]
+        settlement = team.get("settlement") or {}
+        expected_total = _expected_total_sales(team)
+        cash_due, qris_due = _reported_payments(team)
+        cash_received = int(settlement.get("cash_sales_received", 0))
+        qris_received = int(settlement.get("qris_received", 0))
+        issued_float = _team_total_issued_float(team)
+        returned_float = int(
+            team["cash_float_returned_total"]
+            if team.get("cash_float_returned_total") is not None
+            else settlement.get("cash_float_returned", 0)
         )
-        if team.get("channel") == "mobile" and member_records and (
-            team.get("sales")
-            or team.get("closing_report")
-            or team.get("sales_reports")
-            or team.get("settlement")
-            or _unallocated_team_cash_float(team)
-            or any(_unallocated_team_stock(team, event).values())
-        ):
-            subjects.append((team, f"{team.get('name', '')} / riwayat team"))
-        for subject, subject_name in subjects:
-            settlement = subject.get("settlement") or {}
-            expected_total = _expected_total_sales_direct(subject)
-            cash_due, qris_due = _reported_payments_direct(subject)
-            cash_received = int(settlement.get("cash_sales_received", 0))
-            qris_received = int(settlement.get("qris_received", 0))
-            issued_float = sum(
-                int(item.get("amount", 0))
-                for item in subject.get("cash_float_issues", [])
-            )
-            returned_float = int(
-                subject["cash_float_returned_total"]
-                if subject.get("cash_float_returned_total") is not None
-                else settlement.get("cash_float_returned", 0)
-            )
-            if subject is team and team.get("channel") == "mobile":
-                issued_float = _unallocated_team_cash_float(team)
-                returned_float = 0
-            rows.append(
-                {
-                    "Team": subject_name,
-                    "Kanal": CHANNELS.get(team.get("channel"), ""),
-                    "Status": "Selesai" if settlement else "Belum diselesaikan",
-                    "Total harus disetor": expected_total,
-                    "Tunai harus disetor": cash_due,
-                    "QRIS harus disetor": qris_due,
-                    "Selisih laporan": cash_due + qris_due - expected_total,
-                    "Tunai diterima admin": cash_received,
-                    "QRIS diterima admin": qris_received,
-                    "Selisih setoran": cash_received
-                    + qris_received
-                    - cash_due
-                    - qris_due,
-                    "Bon dibagikan": issued_float,
-                    "Bon dikembalikan": returned_float,
-                    "Bon belum kembali": max(issued_float - returned_float, 0),
-                }
-            )
+        rows.append(
+            {
+                "Team": team.get("name", ""),
+                "Kanal": CHANNELS.get(team.get("channel"), ""),
+                "Status": "Selesai" if settlement else "Belum diselesaikan",
+                "Total harus disetor": expected_total,
+                "Tunai harus disetor": cash_due,
+                "QRIS harus disetor": qris_due,
+                "Selisih laporan": cash_due + qris_due - expected_total,
+                "Tunai diterima admin": cash_received,
+                "QRIS diterima admin": qris_received,
+                "Selisih setoran": cash_received
+                + qris_received
+                - cash_due
+                - qris_due,
+                "Bon dibagikan": issued_float,
+                "Bon dikembalikan": returned_float,
+                "Bon belum kembali": max(issued_float - returned_float, 0),
+            }
+        )
     return rows
 
 
 def _event_team_settlement_report_rows(event: dict) -> list[dict]:
     rows = []
     for team in event.get("teams", []):
-        member_records = team.get("spg_records", {})
-        subjects = (
-            list(member_records.values())
-            if team.get("channel") == "mobile" and member_records
-            else [team]
+        settlement = team.get("settlement") or {}
+        expected_total = _expected_total_sales(team)
+        cash_due, qris_due = _reported_payments(team)
+        cash_received = int(settlement.get("cash_sales_received", 0))
+        qris_received = int(settlement.get("qris_received", 0))
+        issued_float = _team_total_issued_float(team)
+        returned_float = int(
+            team["cash_float_returned_total"]
+            if team.get("cash_float_returned_total") is not None
+            else settlement.get("cash_float_returned", 0)
         )
-        if team.get("channel") == "mobile" and member_records and (
-            team.get("sales")
-            or team.get("closing_report")
-            or team.get("sales_reports")
-            or team.get("settlement")
-            or _unallocated_team_cash_float(team)
-            or any(_unallocated_team_stock(team, event).values())
-        ):
-            subjects.append(team)
-
-        totals = {
-            "Total harus disetor": 0,
-            "Tunai harus disetor": 0,
-            "QRIS harus disetor": 0,
-            "Selisih laporan": 0,
-            "Tunai diterima admin": 0,
-            "QRIS diterima admin": 0,
-            "Selisih setoran": 0,
-            "Bon dibagikan": 0,
-            "Bon dikembalikan": 0,
-            "Bon belum kembali": 0,
-        }
-        all_settled = bool(subjects)
-        for subject in subjects:
-            settlement = subject.get("settlement") or {}
-            expected_total = _expected_total_sales_direct(subject)
-            cash_due, qris_due = _reported_payments_direct(subject)
-            cash_received = int(settlement.get("cash_sales_received", 0))
-            qris_received = int(settlement.get("qris_received", 0))
-            issued_float = sum(
-                int(issue.get("amount", 0))
-                for issue in subject.get("cash_float_issues", [])
-            )
-            returned_float = int(
-                subject["cash_float_returned_total"]
-                if subject.get("cash_float_returned_total") is not None
-                else settlement.get("cash_float_returned", 0)
-            )
-            if subject is team and team.get("channel") == "mobile":
-                issued_float = _unallocated_team_cash_float(team)
-                returned_float = 0
-
-            totals["Total harus disetor"] += expected_total
-            totals["Tunai harus disetor"] += cash_due
-            totals["QRIS harus disetor"] += qris_due
-            totals["Selisih laporan"] += cash_due + qris_due - expected_total
-            totals["Tunai diterima admin"] += cash_received
-            totals["QRIS diterima admin"] += qris_received
-            totals["Selisih setoran"] += (
-                cash_received + qris_received - cash_due - qris_due
-            )
-            totals["Bon dibagikan"] += issued_float
-            totals["Bon dikembalikan"] += returned_float
-            totals["Bon belum kembali"] += max(issued_float - returned_float, 0)
-            all_settled = all_settled and bool(settlement)
-
         rows.append(
             {
                 "Team": team.get("name", ""),
                 "Kanal": CHANNELS.get(team.get("channel"), ""),
-                "Status": "Selesai" if all_settled else "Belum diselesaikan",
-                **totals,
+                "Status": "Selesai" if settlement else "Belum diselesaikan",
+                "Total harus disetor": expected_total,
+                "Tunai harus disetor": cash_due,
+                "QRIS harus disetor": qris_due,
+                "Selisih laporan": cash_due + qris_due - expected_total,
+                "Tunai diterima admin": cash_received,
+                "QRIS diterima admin": qris_received,
+                "Selisih setoran": cash_received
+                + qris_received
+                - cash_due
+                - qris_due,
+                "Bon dibagikan": issued_float,
+                "Bon dikembalikan": returned_float,
+                "Bon belum kembali": max(issued_float - returned_float, 0),
             }
         )
     return rows
@@ -716,10 +668,10 @@ def _event_report_sheets(event: dict) -> dict[str, pd.DataFrame]:
     for team in event.get("teams", []):
         for sku, quantity in _team_sales_stock(team, event).items():
             team_sold[sku] = team_sold.get(sku, 0) + quantity
-        for sku, quantity in _team_issued_stock(team).items():
+        for sku, quantity in _team_total_issued_stock(team).items():
             team_issued[sku] = team_issued.get(sku, 0) + quantity
         for sku, quantity in _team_stock_returns(team).items():
-            team_returned[sku] = team_returned.get(sku, 0) + quantity
+            team_returned[sku] = team_returned.get(sku, 0) + int(quantity)
         for sku, quantity in team_stock_balances(team, event).items():
             team_remaining[sku] = team_remaining.get(sku, 0) + quantity
         for sku, quantity in _team_bundle_stock_consumption(team, event).items():
@@ -882,7 +834,7 @@ def central_stock_balances(event: dict) -> dict[str, int]:
     issued: dict[str, int] = {}
     returned: dict[str, int] = {}
     for team in event.get("teams", []):
-        for sku, quantity in _team_issued_stock(team).items():
+        for sku, quantity in _team_total_issued_stock(team).items():
             issued[sku] = issued.get(sku, 0) + quantity
         for sku, quantity in _team_stock_returns(team).items():
             returned[sku] = returned.get(sku, 0) + int(quantity)
@@ -1021,9 +973,8 @@ def admin_cash_fund_summary(event: dict) -> dict[str, int]:
         for item in event.get("admin_cash_fund_additions", [])
     )
     issued = sum(
-        int(issue.get("amount", 0))
+        _team_total_issued_float(team)
         for team in event.get("teams", [])
-        for issue in team.get("cash_float_issues", [])
     )
     returned = sum(
         _team_cash_float_returns(team)
@@ -1470,6 +1421,7 @@ def allocate_team_resources_to_spgs(
                     "kind": "topup" if previous_float else "initial",
                 }
             )
+    team["settlement"] = None
 
 
 def resolve_team_request(
@@ -1757,7 +1709,7 @@ def _render_event_summary(event: dict) -> None:
 
     reconciliation_rows = _team_settlement_summary_rows(event)
     if reconciliation_rows:
-        st.markdown("#### Rekap setoran & pengembalian bon per SPG/team")
+        st.markdown("#### Rekap setoran & pengembalian bon per team")
         st.dataframe(
             pd.DataFrame(reconciliation_rows),
             hide_index=True,
@@ -2095,59 +2047,23 @@ def _render_event_admin(
             unsettled = []
             missing_reports = []
             for team in event.get("teams", []):
+                if not team.get("settlement"):
+                    unsettled.append(team["name"])
                 member_records = team.get("spg_records", {})
-                legacy_activity = bool(
-                    team.get("sales")
-                    or team.get("closing_report")
-                    or team.get("sales_reports")
-                    or team.get("settlement")
-                )
-                use_member_records = (
-                    team.get("channel") == "mobile"
-                    and member_records
-                    and (
-                        not legacy_activity
-                        or any(
-                            record.get("stock_issues")
-                            or record.get("cash_float_issues")
-                            or record.get("closing_report")
-                            or record.get("sales")
-                            or record.get("sales_reports")
-                            or record.get("settlement")
-                            for record in member_records.values()
-                        )
-                    )
-                )
-                if use_member_records:
+                if team.get("channel") == "mobile" and member_records:
                     for member, record in member_records.items():
-                        member_label = f"{team['name']} / {member}"
-                        if not record.get("settlement"):
-                            unsettled.append(member_label)
                         if not (
                             record.get("closing_report")
                             or record.get("sales")
                             or record.get("sales_reports")
                         ):
-                            missing_reports.append(member_label)
-                    if legacy_activity:
-                        legacy_label = f"{team['name']} / riwayat team"
-                        if not team.get("settlement"):
-                            unsettled.append(legacy_label)
-                        if not (
-                            team.get("closing_report")
-                            or team.get("sales")
-                            or team.get("sales_reports")
-                        ):
-                            missing_reports.append(legacy_label)
-                else:
-                    if not team.get("settlement"):
-                        unsettled.append(team["name"])
-                    if not (
-                        team.get("closing_report")
-                        or team.get("sales")
-                        or team.get("sales_reports")
-                    ):
-                        missing_reports.append(team["name"])
+                            missing_reports.append(f"{team['name']} / {member}")
+                elif not (
+                    team.get("closing_report")
+                    or team.get("sales")
+                    or team.get("sales_reports")
+                ):
+                    missing_reports.append(team["name"])
             pending_requests = [
                 f"{team['name']} ({sum(1 for request in team.get('requests', []) if request.get('status') == 'pending')} permintaan)"
                 for team in event.get("teams", [])
@@ -2160,7 +2076,7 @@ def _render_event_admin(
                 st.error("Daftarkan minimal satu team sebelum menutup event.")
             elif missing_reports:
                 st.error(
-                    "Minta laporan stok akhir dan penjualan dari team: "
+                    "Minta laporan stok akhir dan penjualan dari team/SPG: "
                     + ", ".join(missing_reports)
                 )
             elif unsettled:
@@ -2928,10 +2844,7 @@ def _render_event_admin(
                             ).items()
                         },
                         "Total bon dibagikan": _format_money(
-                            sum(
-                                int(issue.get("amount", 0))
-                                for issue in team.get("cash_float_issues", [])
-                            )
+                            _team_total_issued_float(team)
                         ),
                     }
                 )
@@ -2985,73 +2898,62 @@ def _render_event_admin(
         else:
             team_by_id = {team["id"]: team for team in event["teams"]}
             selected_team_id = st.selectbox(
-                "Team untuk rekonsiliasi",
+                "Team untuk rekonsiliasi (gabungan 1 team)",
                 list(team_by_id),
-                format_func=lambda value: team_by_id[value]["name"],
+                format_func=lambda value: (
+                    f"{team_by_id[value]['name']} "
+                    f"({CHANNELS.get(team_by_id[value]['channel'], '')})"
+                ),
                 key=f"event_settlement_team_{event['id']}",
             )
-            parent_team = team_by_id[selected_team_id]
-            if parent_team.get("channel") == "mobile":
-                member_records = _spg_records(parent_team)
-                settlement_options = {
-                    member: record for member, record in member_records.items()
-                }
-                if (
-                    parent_team.get("sales")
-                    or parent_team.get("closing_report")
-                    or parent_team.get("sales_reports")
-                    or parent_team.get("settlement")
-                ):
-                    settlement_options["__team_legacy__"] = parent_team
-                selected_member = st.selectbox(
-                    "SPG / laporan lama untuk rekonsiliasi",
-                    list(settlement_options),
-                    format_func=lambda value: (
-                        f"{parent_team['name']} / riwayat team"
-                        if value == "__team_legacy__"
-                        else value
-                    ),
-                    key=f"event_settlement_spg_{event['id']}_{parent_team['id']}",
-                )
-                team = settlement_options[selected_member]
+            team = team_by_id[selected_team_id]
+            if team.get("channel") == "mobile" and team.get("members"):
                 st.caption(
-                    "Rekonsiliasi untuk "
-                    + (
-                        f"{parent_team['name']} / riwayat team."
-                        if selected_member == "__team_legacy__"
-                        else f"{parent_team['name']} / {selected_member}."
-                    )
+                    "Penyelesaian gabungan 1 team untuk anggota: "
+                    + " & ".join(team.get("members", []))
                 )
-            else:
-                team = parent_team
-            closing_report = team.get("closing_report")
+
+            has_any_report = bool(
+                team.get("closing_report")
+                or team.get("sales")
+                or team.get("sales_reports")
+                or any(
+                    record.get("closing_report")
+                    or record.get("sales")
+                    or record.get("sales_reports")
+                    for record in team.get("spg_records", {}).values()
+                )
+            )
             team_cash_reported, team_qris_reported = _reported_payments(team)
             expected_total = _expected_total_sales(team)
             st.markdown(
-                f"**Omzet terhitung dari stok/paket:** {_format_money(expected_total)}  \n"
-                f"**Tunai dilaporkan:** {_format_money(team_cash_reported)} · "
-                f"**Nominal QRIS dilaporkan:** {_format_money(team_qris_reported)}"
+                f"**Omzet gabungan team:** {_format_money(expected_total)}  \n"
+                f"**Tunai dilaporkan (gabungan):** {_format_money(team_cash_reported)} · "
+                f"**Nominal QRIS dilaporkan (gabungan):** {_format_money(team_qris_reported)}"
             )
-            if not closing_report and not team.get("sales"):
-                st.warning("SPG ini belum mengirim laporan stok akhir dan penjualan.")
-            issued_float = sum(
-                int(item["amount"]) for item in team.get("cash_float_issues", [])
+            if not has_any_report:
+                st.warning("Team ini belum mengirim laporan stok akhir dan penjualan.")
+
+            issued_float = _team_total_issued_float(team)
+            st.caption(
+                f"Total bon uang yang sudah dibagikan ke team: {_format_money(issued_float)}"
             )
-            st.caption(f"Total bon uang yang sudah dibagikan: {_format_money(issued_float)}")
             balances = team_stock_balances(team, event)
             item_lookup = _items_by_sku(event)
             current_settlement = team.get("settlement") or {}
+            current_returns = _current_stock_returns(team)
+
             with st.form(
                 f"event_settlement_form_{event['id']}_{team['id']}",
                 clear_on_submit=True,
             ):
-                st.markdown("#### Hasil hitung uang dan setoran")
+                st.markdown("#### Hasil hitung uang dan setoran team")
                 cash_received = st.number_input(
                     "Uang hasil penjualan tunai diterima admin (Rp)",
                     min_value=0,
                     step=10000,
                     value=int(
-                        (team.get("settlement") or {}).get(
+                        current_settlement.get(
                             "cash_sales_received", team_cash_reported
                         )
                     ),
@@ -3061,37 +2963,33 @@ def _render_event_admin(
                     min_value=0,
                     step=10000,
                     value=int(
-                        (team.get("settlement") or {}).get(
+                        current_settlement.get(
                             "qris_received", team_qris_reported
                         )
                     ),
                 )
                 float_returned = st.number_input(
-                    "Bon kembalian dikembalikan (Rp)",
+                    "Bon kembalian dikembalikan oleh team (Rp)",
                     min_value=0,
                     step=10000,
                     value=int(
                         team["cash_float_returned_total"]
                         if team.get("cash_float_returned_total") is not None
-                        else (team.get("settlement") or {}).get(
-                            "cash_float_returned", 0
-                        )
+                        else current_settlement.get("cash_float_returned", 0)
                     ),
                 )
-                st.markdown("#### Stok sisa dikembalikan ke gudang")
+                st.markdown("#### Stok sisa dikembalikan ke gudang (gabungan team)")
                 return_values = {}
                 issued_breakdown = _team_issued_stock_breakdown(team)
                 for sku, item in item_lookup.items():
-                    previously_returned = int(
-                        _current_stock_returns(team).get(sku, 0)
-                    )
+                    previously_returned = int(current_returns.get(sku, 0))
                     initial_issued, additional_issued = issued_breakdown.get(
                         sku, (0, 0)
                     )
-                    report_return = int(
-                        (closing_report or {})
-                        .get("closing_stock", {})
-                        .get(sku, previously_returned)
+                    default_return = int(
+                        current_settlement.get("stock_returned", {}).get(
+                            sku, previously_returned
+                        )
                     )
                     maximum_return = max(
                         balances.get(sku, 0) + previously_returned, 0
@@ -3101,7 +2999,7 @@ def _render_event_admin(
                         f"stok awal {initial_issued} + tambahan {additional_issued})",
                         min_value=0,
                         max_value=maximum_return,
-                        value=min(report_return, maximum_return),
+                        value=min(default_return, maximum_return),
                         step=1,
                         key=f"return_{event['id']}_{team['id']}_{sku}",
                     )
@@ -3110,27 +3008,23 @@ def _render_event_admin(
                     type="primary",
                 )
             if save_settlement:
-                if not closing_report and not team.get("sales"):
+                if not has_any_report:
                     st.error(
-                        "SPG ini harus mengirim laporan stok akhir dan penjualan terlebih dahulu."
+                        "Team ini harus mengirim laporan stok akhir dan penjualan terlebih dahulu."
                     )
                 elif float_returned > issued_float:
                     st.error("Bon dikembalikan tidak boleh melebihi bon dibagikan.")
                 elif any(
-                    quantity
-                    > balances.get(sku, 0)
-                    + int(_current_stock_returns(team).get(sku, 0))
+                    quantity > balances.get(sku, 0) + int(current_returns.get(sku, 0))
                     for sku, quantity in return_values.items()
                 ):
                     st.error("Jumlah stok kembali melebihi stok yang tersisa di team.")
                 else:
                     cumulative_returns = dict(team.get("stock_returned", {}))
-                    current_returns = _current_stock_returns(team)
                     for sku, quantity in current_returns.items():
                         cumulative_returns[sku] = max(
                             0,
-                            int(cumulative_returns.get(sku, 0))
-                            - int(quantity),
+                            int(cumulative_returns.get(sku, 0)) - int(quantity),
                         )
                     for sku, quantity in return_values.items():
                         if quantity:
@@ -4067,6 +3961,7 @@ def render_event_page(
                         }
                         report_team["stock_returned_current"] = {}
                         report_team["settlement"] = None
+                    parent_team["settlement"] = None
                     if _persist_event(store, backup_callback, data_path):
                         for _, _, edit_key, report_revision_key in report_updates:
                             st.session_state[edit_key] = False
