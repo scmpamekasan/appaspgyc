@@ -26,7 +26,8 @@ DEFAULT_TEAM_BRANDS_FALLBACK = [
     "LA Ice Mangoboost 16",
     "LA Bold 16",
     "LA Bold 20",
-
+    "LA Bold 16 - Venue Shamrock",
+    "LA Bold 20 - Venue Shamrock",
 ]
 
 # Kata non-varian pada nama team yang diabaikan saat mencocokkan brand otomatis
@@ -62,12 +63,15 @@ def normalize_team_label(value) -> str:
 
 def _is_event_team(team_name: str, team_names_map: dict) -> bool:
     normalized_name = normalize_team_label(team_name)
-    if "event" in normalized_name:
+    if "event" in normalized_name or "venue" in normalized_name:
         return True
     if not isinstance(team_names_map, dict):
         return False
     return any(
-        "event" in normalize_team_label(team_label)
+        (
+            "event" in normalize_team_label(team_label)
+            or "venue" in normalize_team_label(team_label)
+        )
         and normalized_name
         in {
             normalize_team_label(slot_key),
@@ -149,6 +153,58 @@ def match_brands_by_team_name(team_name: str, all_brands: list[str]) -> list[str
     return matched if matched else clean_brands
 
 
+def _team_brand_family(team_name: str) -> str | None:
+    normalized_name = normalize_team_label(team_name)
+    if re.search(r"\bmatcha\b", normalized_name):
+        return "matcha"
+    if re.search(r"\bapel\b", normalized_name):
+        return "apel"
+    if re.search(r"\bsuper\b", normalized_name):
+        return "super"
+    if re.search(r"\bla\s+family\b", normalized_name):
+        return "la_family"
+    if re.search(r"\bbold\b", normalized_name):
+        return "bold"
+    return None
+
+
+def _brands_for_team_family(team_name: str, brands_pool: list[str]) -> list[str] | None:
+    family = _team_brand_family(team_name)
+    if family is None:
+        return None
+
+    if family == "apel":
+        return [
+            brand
+            for brand in brands_pool
+            if re.search(r"\bapel\b", brand, re.IGNORECASE)
+        ]
+    if family == "super":
+        return [
+            brand
+            for brand in brands_pool
+            if re.search(r"\bsuper\b", brand, re.IGNORECASE)
+        ]
+    if family == "matcha":
+        return [
+            brand
+            for brand in brands_pool
+            if "black matcha" in normalize_team_label(brand)
+        ]
+    if family == "la_family":
+        return [
+            brand
+            for brand in brands_pool
+            if normalize_team_label(brand).startswith(("la lights", "la ice"))
+        ]
+    return [
+        brand
+        for brand in brands_pool
+        if normalize_team_label(brand).startswith("la bold")
+        and "venue" not in normalize_team_label(brand)
+    ]
+
+
 def resolve_team_allowed_brands(
     team_name: str,
     all_brands: list[str] | None = None,
@@ -157,8 +213,9 @@ def resolve_team_allowed_brands(
     prefer_keyword_match: bool = True,
 ) -> list[str]:
     """
-    Team dengan nama yang mengandung "event" dapat membawa semua brand aktif.
-    Team lain menggabungkan alokasi manual dan brand yang cocok dengan kata kunci.
+    Team event/venue dapat membawa semua brand aktif. Team dengan keluarga brand
+    yang dikenal dibatasi ke keluarga tersebut; team lain menggabungkan alokasi
+    manual dan brand yang cocok dengan kata kunci.
     Jika keduanya tidak menghasilkan brand, gunakan seluruh brand aktif.
     """
     brands_pool = load_active_brands() if all_brands is None else [
@@ -174,6 +231,10 @@ def resolve_team_allowed_brands(
     )
     if _is_event_team(team_name, names_dict):
         return brands_pool
+
+    family_brands = _brands_for_team_family(team_name, brands_pool)
+    if family_brands is not None:
+        return family_brands
 
     allocations = (
         _read_json_safe(TEAM_BRANDS_FILE, {})
@@ -232,7 +293,7 @@ def sync_masters_from_schedule_upload(
     - Mengisi master_nama_team.json berdasarkan urutan nama team aktif di Excel.
     - Menggabungkan plat kendaraan baru dari Excel ke master_plat_kendaraan.json.
     - Menggabungkan nama SPG 1 & SPG 2 baru dari Excel ke master_nama_spg.json.
-    - Menyelaraskan master_team_brand.json berdasarkan kata kunci nama team.
+    - Menyelaraskan master_team_brand.json berdasarkan keluarga brand team.
     """
     clean_teams = []
     seen_teams = set()
@@ -304,10 +365,15 @@ def sync_masters_from_schedule_upload(
         if added_spgs:
             _write_json_atomic(spg_file, sorted(merged_spgs, key=str.casefold))
 
-    # Sinkronisasi alokasi brand per team sesuai kata kunci nama team dari Excel
+    # Sinkronisasi alokasi brand per team, termasuk batasan keluarga brand.
     all_brands = load_active_brands(brands_file)
     synced_team_brands = {
-        team_label: match_brands_by_team_name(team_label, all_brands)
+        team_label: resolve_team_allowed_brands(
+            team_name=team_label,
+            all_brands=all_brands,
+            team_brands_map={},
+            team_names_map=team_names_payload,
+        )
         for team_label in clean_teams
     }
     if not _write_json_atomic(team_brands_file, synced_team_brands):
