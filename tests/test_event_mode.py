@@ -18,6 +18,7 @@ from event_mode import (
     _team_settlement_summary_rows,
     allocate_team_resources_to_spgs,
     _event_report_sheets,
+    _event_team_settlement_report_rows,
     build_event_report_excel,
     delete_pending_team_request,
     get_latest_event_backup,
@@ -207,7 +208,7 @@ class EventModeTests(unittest.TestCase):
         sheets = _event_report_sheets(event)
         rokok = sheets["Rokok"].iloc[0]
         merchandise = sheets["Merchandise"].iloc[0]
-        settlement = sheets["Setoran & QRIS"].iloc[0]
+        settlement = sheets["Rekonsiliasi"].iloc[0]
 
         self.assertEqual(rokok["Stok Awal Gudang"], 10)
         self.assertEqual(rokok["Rokok Keluar/Terjual"], 2)
@@ -221,7 +222,66 @@ class EventModeTests(unittest.TestCase):
         workbook = load_workbook(BytesIO(build_event_report_excel(event)))
         self.assertIn("Rokok", workbook.sheetnames)
         self.assertIn("Rincian Merchandise", workbook.sheetnames)
-        self.assertIn("Setoran & QRIS", workbook.sheetnames)
+        self.assertIn("Rekonsiliasi", workbook.sheetnames)
+
+    def test_event_excel_settlement_sheet_aggregates_mobile_spgs_by_team(self):
+        event = {
+            "teams": [
+                {
+                    "name": "Team Mobile",
+                    "channel": "mobile",
+                    "spg_records": {
+                        "SPG A": {
+                            "sales_reports": [],
+                            "closing_report": {
+                                "expected_sales": 500,
+                                "cash_reported": 300,
+                                "qris_reported": 200,
+                            },
+                            "settlement": {
+                                "cash_sales_received": 300,
+                                "qris_received": 200,
+                                "cash_float_returned": 10000,
+                            },
+                            "cash_float_issues": [{"amount": 20000}],
+                            "cash_float_returned_total": 10000,
+                        },
+                        "SPG B": {
+                            "sales_reports": [],
+                            "closing_report": {
+                                "expected_sales": 1000,
+                                "cash_reported": 400,
+                                "qris_reported": 600,
+                            },
+                            "settlement": {
+                                "cash_sales_received": 350,
+                                "qris_received": 600,
+                                "cash_float_returned": 15000,
+                            },
+                            "cash_float_issues": [{"amount": 30000}],
+                            "cash_float_returned_total": 15000,
+                        },
+                    },
+                    "stock_issues": [],
+                    "cash_float_issues": [],
+                    "sales": [],
+                    "sales_reports": [],
+                    "settlement": None,
+                }
+            ]
+        }
+
+        rows = _event_team_settlement_report_rows(event)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["Team"], "Team Mobile")
+        self.assertEqual(rows[0]["Status"], "Selesai")
+        self.assertEqual(rows[0]["Total harus disetor"], 1500)
+        self.assertEqual(rows[0]["Tunai harus disetor"], 700)
+        self.assertEqual(rows[0]["QRIS harus disetor"], 800)
+        self.assertEqual(rows[0]["Tunai diterima admin"], 650)
+        self.assertEqual(rows[0]["Bon dibagikan"], 50000)
+        self.assertEqual(rows[0]["Bon dikembalikan"], 25000)
 
     def test_bundle_sales_and_coaching_reconcile_stock(self):
         team = self.event["teams"][0]

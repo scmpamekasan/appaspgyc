@@ -629,6 +629,82 @@ def _team_settlement_summary_rows(event: dict) -> list[dict]:
     return rows
 
 
+def _event_team_settlement_report_rows(event: dict) -> list[dict]:
+    rows = []
+    for team in event.get("teams", []):
+        member_records = team.get("spg_records", {})
+        subjects = (
+            list(member_records.values())
+            if team.get("channel") == "mobile" and member_records
+            else [team]
+        )
+        if team.get("channel") == "mobile" and member_records and (
+            team.get("sales")
+            or team.get("closing_report")
+            or team.get("sales_reports")
+            or team.get("settlement")
+            or _unallocated_team_cash_float(team)
+            or any(_unallocated_team_stock(team, event).values())
+        ):
+            subjects.append(team)
+
+        totals = {
+            "Total harus disetor": 0,
+            "Tunai harus disetor": 0,
+            "QRIS harus disetor": 0,
+            "Selisih laporan": 0,
+            "Tunai diterima admin": 0,
+            "QRIS diterima admin": 0,
+            "Selisih setoran": 0,
+            "Bon dibagikan": 0,
+            "Bon dikembalikan": 0,
+            "Bon belum kembali": 0,
+        }
+        all_settled = bool(subjects)
+        for subject in subjects:
+            settlement = subject.get("settlement") or {}
+            expected_total = _expected_total_sales_direct(subject)
+            cash_due, qris_due = _reported_payments_direct(subject)
+            cash_received = int(settlement.get("cash_sales_received", 0))
+            qris_received = int(settlement.get("qris_received", 0))
+            issued_float = sum(
+                int(issue.get("amount", 0))
+                for issue in subject.get("cash_float_issues", [])
+            )
+            returned_float = int(
+                subject["cash_float_returned_total"]
+                if subject.get("cash_float_returned_total") is not None
+                else settlement.get("cash_float_returned", 0)
+            )
+            if subject is team and team.get("channel") == "mobile":
+                issued_float = _unallocated_team_cash_float(team)
+                returned_float = 0
+
+            totals["Total harus disetor"] += expected_total
+            totals["Tunai harus disetor"] += cash_due
+            totals["QRIS harus disetor"] += qris_due
+            totals["Selisih laporan"] += cash_due + qris_due - expected_total
+            totals["Tunai diterima admin"] += cash_received
+            totals["QRIS diterima admin"] += qris_received
+            totals["Selisih setoran"] += (
+                cash_received + qris_received - cash_due - qris_due
+            )
+            totals["Bon dibagikan"] += issued_float
+            totals["Bon dikembalikan"] += returned_float
+            totals["Bon belum kembali"] += max(issued_float - returned_float, 0)
+            all_settled = all_settled and bool(settlement)
+
+        rows.append(
+            {
+                "Team": team.get("name", ""),
+                "Kanal": CHANNELS.get(team.get("channel"), ""),
+                "Status": "Selesai" if all_settled else "Belum diselesaikan",
+                **totals,
+            }
+        )
+    return rows
+
+
 def _event_report_sheets(event: dict) -> dict[str, pd.DataFrame]:
     items = _items_by_sku(event)
     central = central_stock_balances(event)
@@ -739,7 +815,7 @@ def _event_report_sheets(event: dict) -> dict[str, pd.DataFrame]:
         "Bon dikembalikan",
         "Bon belum kembali",
     ]
-    settlement_rows = _team_settlement_summary_rows(event)
+    settlement_rows = _event_team_settlement_report_rows(event)
     if settlement_rows:
         total_row = {column: "" for column in settlement_columns}
         total_row["Team"] = "TOTAL"
@@ -748,7 +824,7 @@ def _event_report_sheets(event: dict) -> dict[str, pd.DataFrame]:
                 int(row.get(column, 0) or 0) for row in settlement_rows
             )
         settlement_rows.append(total_row)
-    sheets["Setoran & QRIS"] = pd.DataFrame(
+    sheets["Rekonsiliasi"] = pd.DataFrame(
         settlement_rows,
         columns=settlement_columns,
     )
