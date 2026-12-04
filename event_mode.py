@@ -7,6 +7,7 @@ import secrets
 import tempfile
 import uuid
 from datetime import datetime, timedelta
+from io import BytesIO
 
 import pandas as pd
 import requests
@@ -626,6 +627,167 @@ def _team_settlement_summary_rows(event: dict) -> list[dict]:
                 }
             )
     return rows
+
+
+def _event_report_sheets(event: dict) -> dict[str, pd.DataFrame]:
+    items = _items_by_sku(event)
+    central = central_stock_balances(event)
+    team_sold: dict[str, int] = {}
+    team_issued: dict[str, int] = {}
+    team_returned: dict[str, int] = {}
+    team_remaining: dict[str, int] = {}
+    bundle_consumption: dict[str, int] = {}
+    for team in event.get("teams", []):
+        for sku, quantity in _team_sales_stock(team, event).items():
+            team_sold[sku] = team_sold.get(sku, 0) + quantity
+        for sku, quantity in _team_issued_stock(team).items():
+            team_issued[sku] = team_issued.get(sku, 0) + quantity
+        for sku, quantity in _team_stock_returns(team).items():
+            team_returned[sku] = team_returned.get(sku, 0) + quantity
+        for sku, quantity in team_stock_balances(team, event).items():
+            team_remaining[sku] = team_remaining.get(sku, 0) + quantity
+        for sku, quantity in _team_bundle_stock_consumption(team, event).items():
+            bundle_consumption[sku] = bundle_consumption.get(sku, 0) + quantity
+
+    coaching: dict[str, int] = {}
+    for issue in event.get("coaching_issues", []):
+        sku = str(issue.get("sku") or "")
+        coaching[sku] = coaching.get(sku, 0) + int(issue.get("quantity", 0))
+
+    inventory_rows = _team_inventory_summary_rows(event)
+    sheets = {}
+    for kind, sheet_name, label in (
+        ("brand", "Rokok", "Rokok"),
+        ("merchandise", "Merchandise", "Merchandise"),
+    ):
+        rows = []
+        for sku, item in items.items():
+            if item["kind"] != kind:
+                continue
+            coaching_quantity = coaching.get(sku, 0)
+            remaining_gudang = central.get(sku, 0)
+            remaining_team = team_remaining.get(sku, 0)
+            summary_row = {
+                "Item": item["name"],
+                "Stok Awal Gudang": item["opening_stock"],
+                "Keluar ke Team": team_issued.get(sku, 0),
+                f"{label} Keluar/Terjual": team_sold.get(sku, 0),
+                "Terpakai dalam Paket": bundle_consumption.get(sku, 0),
+                "Dikembalikan ke Gudang": team_returned.get(sku, 0),
+                "Stok Akhir Gudang": remaining_gudang,
+                "Stok Akhir Team": remaining_team,
+                "Stok Akhir Total": remaining_gudang + remaining_team,
+            }
+            if kind == "brand":
+                summary_row["Rokok Pembinaan"] = coaching_quantity
+            rows.append(summary_row)
+        summary_columns = [
+            "Item",
+            "Stok Awal Gudang",
+            "Keluar ke Team",
+            f"{label} Keluar/Terjual",
+            "Terpakai dalam Paket",
+        ]
+        if kind == "brand":
+            summary_columns.append("Rokok Pembinaan")
+        summary_columns.extend(
+            [
+                "Dikembalikan ke Gudang",
+                "Stok Akhir Gudang",
+                "Stok Akhir Team",
+                "Stok Akhir Total",
+            ]
+        )
+        sheets[sheet_name] = pd.DataFrame(
+            rows,
+            columns=summary_columns,
+        )
+
+        item_type = "Rokok" if kind == "brand" else "Merchandise"
+        detail_columns = [
+            "Team",
+            "Item",
+            "Stok awal dibawa",
+            "Tambahan dibawa",
+            "Total dibawa",
+            "Terpakai dalam paket",
+            "Terjual satuan" if kind == "brand" else "Merchandise keluar",
+            "Dikembalikan",
+            "Sisa di team",
+        ]
+        detail_rows = [
+            {column: row[column] for column in detail_columns}
+            for row in inventory_rows
+            if row["Jenis"] == item_type
+        ]
+        sheets[f"Rincian {sheet_name}"] = pd.DataFrame(
+            detail_rows, columns=detail_columns
+        )
+
+    settlement_columns = [
+        "Team",
+        "Kanal",
+        "Status",
+        "Total harus disetor",
+        "Tunai harus disetor",
+        "QRIS harus disetor",
+        "Selisih laporan",
+        "Tunai diterima admin",
+        "QRIS diterima admin",
+        "Selisih setoran",
+        "Bon dibagikan",
+        "Bon dikembalikan",
+        "Bon belum kembali",
+    ]
+    settlement_rows = _team_settlement_summary_rows(event)
+    if settlement_rows:
+        total_row = {column: "" for column in settlement_columns}
+        total_row["Team"] = "TOTAL"
+        for column in settlement_columns[3:]:
+            total_row[column] = sum(
+                int(row.get(column, 0) or 0) for row in settlement_rows
+            )
+        settlement_rows.append(total_row)
+    sheets["Setoran & QRIS"] = pd.DataFrame(
+        settlement_rows,
+        columns=settlement_columns,
+    )
+    sheets["Info Event"] = pd.DataFrame(
+        [
+            {"Keterangan": "Nama Event", "Nilai": event.get("name", "")},
+            {"Keterangan": "Tanggal Event", "Nilai": event.get("event_date", "")},
+            {"Keterangan": "Status Event", "Nilai": event.get("status", "")},
+            {"Keterangan": "Dibuat pada", "Nilai": _now_wib()},
+        ]
+    )
+    return sheets
+
+
+def build_event_report_excel(event: dict) -> bytes:
+    output = BytesIO()
+    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        header_format = writer.book.add_format(
+            {"bold": True, "bg_color": "#D9EAD3", "border": 1}
+        )
+        for sheet_name, frame in _event_report_sheets(event).items():
+            frame.to_excel(writer, sheet_name=sheet_name[:31], index=False)
+            worksheet = writer.sheets[sheet_name[:31]]
+            worksheet.freeze_panes(1, 0)
+            if len(frame.columns):
+                worksheet.autofilter(0, 0, len(frame), len(frame.columns) - 1)
+            for column_index, column in enumerate(frame.columns):
+                worksheet.write(0, column_index, column, header_format)
+                values_width = (
+                    frame[column].astype(str).map(len).max()
+                    if not frame.empty
+                    else 0
+                )
+                worksheet.set_column(
+                    column_index,
+                    column_index,
+                    min(max(len(str(column)), int(values_width or 0)) + 2, 36),
+                )
+    return output.getvalue()
 
 
 def team_stock_balances(team: dict, event: dict) -> dict[str, int]:
@@ -1827,7 +1989,15 @@ def _render_event_admin(
                         st.rerun()
                     else:
                         store["events"].insert(removed_index, removed_event)
-    tabs = st.tabs(["Ringkasan", "Konfigurasi", "Team & stok", "Rekonsiliasi"])
+    tabs = st.tabs(
+        [
+            "Ringkasan",
+            "Konfigurasi",
+            "Team & stok",
+            "Rekonsiliasi",
+            "Download laporan",
+        ]
+    )
 
     with tabs[0]:
         _render_event_summary(event)
@@ -2936,6 +3106,24 @@ def _render_event_admin(
                         "Selisih bon": _format_money(float_difference),
                     }
                 )
+
+    with tabs[4]:
+        st.markdown("#### Laporan Event dalam format Excel")
+        st.caption(
+            "File berisi rekap dan rincian stok rokok, merchandise, pembinaan, "
+            "stok akhir gudang/team, serta setoran tunai, QRIS, dan bon."
+        )
+        st.download_button(
+            "⬇️ Download Laporan Event (.xlsx)",
+            data=build_event_report_excel(event),
+            file_name=f"Laporan_Event_{event.get('event_date', 'event')}.xlsx",
+            mime=(
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.sheet"
+            ),
+            use_container_width=True,
+            key=f"event_download_report_{event['id']}",
+        )
 
 
 def render_event_page(

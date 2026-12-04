@@ -1,7 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from io import BytesIO
 from unittest.mock import Mock, patch
+
+from openpyxl import load_workbook
 
 from event_mode import (
     admin_cash_fund_summary,
@@ -14,6 +17,8 @@ from event_mode import (
     _team_issued_stock_breakdown,
     _team_settlement_summary_rows,
     allocate_team_resources_to_spgs,
+    _event_report_sheets,
+    build_event_report_excel,
     delete_pending_team_request,
     get_latest_event_backup,
     request_team_cash_float,
@@ -140,6 +145,83 @@ class EventModeTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "tidak valid"):
             get_latest_event_backup()
+
+    def test_event_excel_report_includes_inventory_coaching_and_settlement(self):
+        event = {
+            "name": "Event Uji",
+            "event_date": "2026-12-04",
+            "status": "open",
+            "brands": [{"name": "Rokok A", "mobile_price": 1000, "opening_stock": 10}],
+            "merchandise": [{"name": "Tumbler", "opening_stock": 5}],
+            "bundles": [],
+            "coaching_issues": [
+                {"sku": "brand:Rokok A", "quantity": 1},
+            ],
+            "teams": [
+                {
+                    "name": "Booth A",
+                    "channel": "booth",
+                    "stock_issues": [
+                        {"sku": "brand:Rokok A", "quantity": 4},
+                        {"sku": "merchandise:Tumbler", "quantity": 3},
+                    ],
+                    "stock_returned": {
+                        "brand:Rokok A": 1,
+                        "merchandise:Tumbler": 1,
+                    },
+                    "cash_float_issues": [],
+                    "cash_float_returned_total": 0,
+                    "sales": [],
+                    "sales_reports": [],
+                    "closing_report": {
+                        "sold_stock": {
+                            "brand:Rokok A": 2,
+                            "merchandise:Tumbler": 1,
+                        },
+                        "expected_sales": 2000,
+                        "expected_total": 2000,
+                        "cash_reported": 1000,
+                        "qris_reported": 1000,
+                        "products": [
+                            {
+                                "kind": "brand",
+                                "name": "Rokok A",
+                                "quantity": 2,
+                                "unit_price": 1000,
+                            }
+                        ],
+                        "closing_stock": {
+                            "brand:Rokok A": 2,
+                            "merchandise:Tumbler": 1,
+                        },
+                    },
+                    "settlement": {
+                        "cash_sales_received": 1000,
+                        "qris_received": 1000,
+                        "cash_float_returned": 0,
+                    },
+                }
+            ],
+        }
+
+        sheets = _event_report_sheets(event)
+        rokok = sheets["Rokok"].iloc[0]
+        merchandise = sheets["Merchandise"].iloc[0]
+        settlement = sheets["Setoran & QRIS"].iloc[0]
+
+        self.assertEqual(rokok["Stok Awal Gudang"], 10)
+        self.assertEqual(rokok["Rokok Keluar/Terjual"], 2)
+        self.assertEqual(rokok["Rokok Pembinaan"], 1)
+        self.assertEqual(rokok["Stok Akhir Total"], 7)
+        self.assertEqual(merchandise["Merchandise Keluar/Terjual"], 1)
+        self.assertEqual(merchandise["Stok Akhir Total"], 4)
+        self.assertEqual(settlement["Tunai harus disetor"], 1000)
+        self.assertEqual(settlement["QRIS harus disetor"], 1000)
+
+        workbook = load_workbook(BytesIO(build_event_report_excel(event)))
+        self.assertIn("Rokok", workbook.sheetnames)
+        self.assertIn("Rincian Merchandise", workbook.sheetnames)
+        self.assertIn("Setoran & QRIS", workbook.sheetnames)
 
     def test_bundle_sales_and_coaching_reconcile_stock(self):
         team = self.event["teams"][0]

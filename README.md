@@ -150,6 +150,9 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 9. Admin dapat mereset seluruh data Event dari tab **Ringkasan** melalui konfirmasi
    dua tahap. Reset mengosongkan konfigurasi, stok, team, transaksi, dan rekonsiliasi,
    tetapi mempertahankan nama/tanggal Event; snapshot backup lama tidak dihapus.
+10. Tab **Download laporan** menyediakan file Excel dengan rekap serta rincian stok
+    rokok dan merchandise, rokok pembinaan, stok akhir gudang/team, serta setoran
+    tunai, QRIS, dan pengembalian bon.
 
 ### Template Jadwal SPG
 
