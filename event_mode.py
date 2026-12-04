@@ -668,7 +668,7 @@ def _event_report_sheets(event: dict) -> dict[str, pd.DataFrame]:
     for team in event.get("teams", []):
         for sku, quantity in _team_sales_stock(team, event).items():
             team_sold[sku] = team_sold.get(sku, 0) + quantity
-        for sku, quantity in _team_total_issued_stock(team).items():
+        for sku, quantity in _team_issued_stock(team).items():
             team_issued[sku] = team_issued.get(sku, 0) + quantity
         for sku, quantity in _team_stock_returns(team).items():
             team_returned[sku] = team_returned.get(sku, 0) + int(quantity)
@@ -834,7 +834,7 @@ def central_stock_balances(event: dict) -> dict[str, int]:
     issued: dict[str, int] = {}
     returned: dict[str, int] = {}
     for team in event.get("teams", []):
-        for sku, quantity in _team_total_issued_stock(team).items():
+        for sku, quantity in _team_issued_stock(team).items():
             issued[sku] = issued.get(sku, 0) + quantity
         for sku, quantity in _team_stock_returns(team).items():
             returned[sku] = returned.get(sku, 0) + int(quantity)
