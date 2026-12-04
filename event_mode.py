@@ -104,26 +104,12 @@ def save_event_store(
 
 
 def backup_event_store_to_supabase(path: str = EVENT_DATA_FILE) -> None:
-    try:
-        supabase_url = st.secrets.get(
-            "SUPABASE_URL", os.environ.get("SUPABASE_URL")
-        )
-        supabase_key = st.secrets.get(
-            "SUPABASE_KEY", os.environ.get("SUPABASE_KEY")
-        )
-    except FileNotFoundError:
-        supabase_url = os.environ.get("SUPABASE_URL")
-        supabase_key = os.environ.get("SUPABASE_KEY")
-
-    if not supabase_url or not supabase_key:
-        raise RuntimeError(
-            "Konfigurasi SUPABASE_URL dan SUPABASE_KEY belum tersedia."
-        )
+    supabase_url, supabase_key = _supabase_event_config()
 
     store = load_event_store(path)
     try:
         response = requests.post(
-            f"{str(supabase_url).rstrip('/')}/rest/v1/app_event_backups",
+            f"{supabase_url}/rest/v1/app_event_backups",
             json={"data": store},
             headers={
                 "apikey": supabase_key,
@@ -143,6 +129,73 @@ def backup_event_store_to_supabase(path: str = EVENT_DATA_FILE) -> None:
             "Tidak dapat menghubungi Supabase untuk backup Event."
         ) from exc
 
+
+def _supabase_event_config() -> tuple[str, str]:
+    try:
+        supabase_url = st.secrets.get(
+            "SUPABASE_URL", os.environ.get("SUPABASE_URL")
+        )
+        supabase_key = st.secrets.get(
+            "SUPABASE_KEY", os.environ.get("SUPABASE_KEY")
+        )
+    except FileNotFoundError:
+        supabase_url = os.environ.get("SUPABASE_URL")
+        supabase_key = os.environ.get("SUPABASE_KEY")
+
+    if not supabase_url or not supabase_key:
+        raise RuntimeError(
+            "Konfigurasi SUPABASE_URL dan SUPABASE_KEY belum tersedia."
+        )
+
+    return str(supabase_url).rstrip("/"), str(supabase_key)
+
+
+def get_latest_event_backup() -> dict:
+    supabase_url, supabase_key = _supabase_event_config()
+    try:
+        response = requests.get(
+            f"{supabase_url}/rest/v1/app_event_backups",
+            params={
+                "select": "id,created_at,data",
+                "order": "created_at.desc,id.desc",
+                "limit": "1",
+            },
+            headers={
+                "apikey": supabase_key,
+                "Authorization": f"Bearer {supabase_key}",
+            },
+            timeout=(10, 30),
+        )
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        raise RuntimeError(
+            f"Supabase Event load mengembalikan HTTP {response.status_code}."
+        ) from exc
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            "Tidak dapat menghubungi Supabase untuk memuat backup Event."
+        ) from exc
+
+    try:
+        backups = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Supabase tidak mengembalikan JSON yang valid.") from exc
+    if not isinstance(backups, list):
+        raise RuntimeError("Format respons backup Event Supabase tidak valid.")
+    if not backups:
+        raise RuntimeError("Belum ada backup Event di Supabase.")
+    backup = backups[0]
+    if not isinstance(backup, dict):
+        raise RuntimeError("Data backup Event Supabase tidak valid.")
+    store = backup.get("data")
+    if (
+        not isinstance(store, dict)
+        or store.get("version") != 1
+        or not isinstance(store.get("events"), list)
+        or any(not isinstance(event, dict) for event in store["events"])
+    ):
+        raise RuntimeError("Isi backup Event Supabase tidak valid.")
+    return backup
 
 def _pin_hash(pin: str) -> str:
     salt = secrets.token_hex(16)
@@ -1594,21 +1647,78 @@ def _render_event_admin(
             st.session_state["event_admin_selected"] = selected_after_delete
         else:
             st.session_state.pop("event_admin_selected", None)
-    with st.expander("⚙️ Persiapan backup Supabase Event"):
+    with st.expander("💾 Backup & load backup Supabase Event"):
         st.caption(
-            "Jalankan SQL berikut satu kali di Supabase SQL Editor. Backup Event "
-            "disimpan terpisah dari snapshot aplikasi reguler."
+            "Backup menyimpan seluruh data Event ke Supabase. Load mengganti "
+            "seluruh data Event lokal dengan snapshot terbaru."
         )
-        st.code(
-            """create table if not exists public.app_event_backups (
-    id bigint generated always as identity primary key,
-    created_at timestamptz not null default now(),
-    data jsonb not null
-);
+        backup_column, load_column = st.columns(2)
+        with backup_column:
+            if st.button(
+                "⬆️ Backup ke Supabase",
+                use_container_width=True,
+                key="event_manual_supabase_backup",
+            ):
+                try:
+                    with st.spinner("Menyimpan backup Event ke Supabase..."):
+                        backup_event_store_to_supabase(data_path)
+                except RuntimeError as exc:
+                    st.error(f"Backup Event gagal: {exc}")
+                else:
+                    st.success("Backup Event berhasil disimpan ke Supabase.")
+        with load_column:
+            if st.button(
+                "⬇️ Load dari Supabase",
+                use_container_width=True,
+                key="event_load_supabase_backup",
+            ):
+                try:
+                    with st.spinner("Memuat backup Event terbaru..."):
+                        st.session_state.pop(
+                            "event_confirm_supabase_restore", None
+                        )
+                        st.session_state["event_pending_restore"] = (
+                            get_latest_event_backup()
+                        )
+                except RuntimeError as exc:
+                    st.error(f"Load backup Event gagal: {exc}")
 
-alter table public.app_event_backups enable row level security;""",
-            language="sql",
-        )
+        pending_restore = st.session_state.get("event_pending_restore")
+        if pending_restore:
+            backup_store = pending_restore["data"]
+            backup_events = backup_store["events"]
+            st.info(
+                f"Backup: {pending_restore.get('created_at', 'Waktu tidak tersedia')} · "
+                f"{len(backup_events)} event"
+            )
+            st.write(
+                [
+                    f"{event.get('name', 'Event tanpa nama')} "
+                    f"({event.get('event_date', '-')})"
+                    for event in backup_events
+                ]
+                or ["Backup tidak berisi event."]
+            )
+            confirm_restore = st.checkbox(
+                "Saya memahami Load akan mengganti seluruh data Event lokal.",
+                key="event_confirm_supabase_restore",
+            )
+            if st.button(
+                "Konfirmasi & load backup",
+                type="primary",
+                disabled=not confirm_restore,
+                key="event_confirm_load_supabase_backup",
+            ):
+                previous_store = dict(store)
+                store.clear()
+                store.update(backup_store)
+                if _persist_event(store, backup_callback, data_path):
+                    st.session_state.pop("event_pending_restore", None)
+                    st.success("Backup Event berhasil dimuat.")
+                    st.rerun()
+                else:
+                    store.clear()
+                    store.update(previous_store)
     if not store["events"]:
         selected_event = None
     else:

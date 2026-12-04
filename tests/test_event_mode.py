@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from event_mode import (
     admin_cash_fund_summary,
@@ -14,6 +15,7 @@ from event_mode import (
     _team_settlement_summary_rows,
     allocate_team_resources_to_spgs,
     delete_pending_team_request,
+    get_latest_event_backup,
     request_team_cash_float,
     request_team_distribution,
     request_team_stock,
@@ -100,6 +102,44 @@ class EventModeTests(unittest.TestCase):
             [(team["name"], request["id"]) for team, request in pending],
             [("Team A", "pending"), ("Team B", "pending-2")],
         )
+
+    @patch("event_mode.requests.get")
+    @patch("event_mode._supabase_event_config", return_value=("https://db.test", "key"))
+    def test_load_latest_event_backup_from_supabase(self, _config, get_request):
+        response = Mock()
+        response.json.return_value = [
+            {
+                "id": 3,
+                "created_at": "2026-12-04T00:00:00Z",
+                "data": {"version": 1, "events": [{"id": "event-1"}]},
+            }
+        ]
+        get_request.return_value = response
+
+        backup = get_latest_event_backup()
+
+        self.assertEqual(backup["id"], 3)
+        self.assertEqual(backup["data"]["events"][0]["id"], "event-1")
+        get_request.assert_called_once_with(
+            "https://db.test/rest/v1/app_event_backups",
+            params={
+                "select": "id,created_at,data",
+                "order": "created_at.desc,id.desc",
+                "limit": "1",
+            },
+            headers={"apikey": "key", "Authorization": "Bearer key"},
+            timeout=(10, 30),
+        )
+
+    @patch("event_mode.requests.get")
+    @patch("event_mode._supabase_event_config", return_value=("https://db.test", "key"))
+    def test_load_latest_event_backup_rejects_invalid_store(self, _config, get_request):
+        response = Mock()
+        response.json.return_value = [{"data": {"version": 2, "events": []}}]
+        get_request.return_value = response
+
+        with self.assertRaisesRegex(RuntimeError, "tidak valid"):
+            get_latest_event_backup()
 
     def test_bundle_sales_and_coaching_reconcile_stock(self):
         team = self.event["teams"][0]

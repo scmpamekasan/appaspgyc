@@ -137,9 +137,11 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    hanya dapat ditutup setelah laporan dan rekonsiliasi selesai serta semua
    permintaan tambahan diproses.
 7. Setiap perubahan Event disimpan lokal dan otomatis dicadangkan sebagai snapshot
-   ke tabel khusus Supabase `public.app_event_backups`. Admin perlu membuat tabel
-   tersebut satu kali melalui SQL yang ditampilkan pada halaman Admin Event. Jika
-   koneksi gagal, aplikasi menampilkan peringatan; perubahan lokal tetap tersimpan.
+   ke tabel khusus Supabase `public.app_event_backups`. Admin juga dapat membuat
+   backup manual atau memuat snapshot terbaru lewat tombol **Backup ke Supabase**
+   dan **Load dari Supabase** di halaman Admin Event. Load mengganti seluruh data
+   Event lokal setelah konfirmasi; perubahan yang dimuat otomatis dicadangkan lagi.
+   Jika koneksi gagal, aplikasi menampilkan peringatan; perubahan lokal tetap tersimpan.
 8. Jika event batal, admin dapat menghapus event dari bagian awal halaman Admin,
    setelah memilih event, dengan mengetik nama event dan mencentang konfirmasi.
    Data event aktif terhapus; snapshot backup terdahulu tetap tersimpan.
