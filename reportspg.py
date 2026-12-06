@@ -79,7 +79,7 @@ from schedule_entry import (
 from team_brand_sync import resolve_team_allowed_brands
 
 # Source: config/constants.py
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzOkar8Ic0z1xDLleg1CjBTFBZUsRw7DWdnDtSC4nXi5CU7dQCGtQPzkmEYG4PaRNvg/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycby3PbfYqOGyPXYe-egHwB80OICnCA63GvF4u-7vdniqMMaluwkmEQ64Z6xKztiB9ZA/exec"
 
 DB_FILE = "rekap_laporan_spg.csv"
 DB_SUPERVISI_KONTAK_FILE = "rekap_kontak_supervisi.csv"
