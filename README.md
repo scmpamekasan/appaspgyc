@@ -13,8 +13,6 @@ web aplikasi. Sistem memiliki tiga peran utama:
   per titik Warkop/LKK.
 - **Admin**: mengelola master team, SPG, kendaraan, merek, lokasi, jadwal, analitik,
   peta rute, dan backup data.
-- **Event**: mencatat penjualan terpisah dari SPG reguler melalui kanal SPG Mobile
-  dan Booth, mengelola stok, bon kembalian, pembinaan, dan rekonsiliasi event.
 
 ## Diagram Arsitektur
 
@@ -49,20 +47,23 @@ flowchart TB
 | Komponen | Lokasi | Tanggung Jawab |
 |---|---|---|
 | Entry point | `reportspg.py` | Mengatur konfigurasi Streamlit lalu memanggil aplikasi |
-| Aplikasi, komponen UI, halaman admin, autentikasi, penyimpanan, backup, geografi, dan aturan domain | `reportspg.py` | Seluruh alur aplikasi utama dan halaman admin dalam satu file |
+| Aplikasi, komponen UI, autentikasi, penyimpanan, backup, geografi, dan aturan domain | `reportspg.py` | Alur utama aplikasi dan routing halaman admin |
 | Form dan master jadwal | `schedule_entry.py` | Entry jadwal, alokasi kendaraan/merek, dan detail penugasan beserta helper yang dibutuhkan |
 | Sinkronisasi team dan brand | `team_brand_sync.py` | Pencocokan brand dan sinkronisasi master team |
+| Helper bersama | `shared_helpers.py` | Pembacaan/penulisan file atomik, normalisasi, dan konstanta brand |
+| Halaman evaluasi | `pages/admin/evaluation.py`, `pages/admin/evaluation_advanced.py` | Laporan compliance, integritas data, dan evaluasi lanjutan |
 | Filter Dashboard Utama | Admin → Dashboard | Rentang tanggal dan dropdown brand dengan Pilih Semua untuk ringkasan, tabel penjualan, dan grafik batang |
 | Pengaturan geotag | Admin → Pengaturan Geotag | Mengatur apakah laporan penjualan SPG wajib berada di dalam poligon |
-| Jadwal hari ini | Admin → Hari Ini | Menambah atau mengedit jadwal, serta melihat ringkasan dan grafik penjualan hari ini untuk team yang terjadwal |
-| Leaderboard SPG | Admin → Leaderboard SPG | Filter rentang tanggal dan dropdown Nama SPG dengan Pilih Semua; pencapaian membandingkan total bungkus dan target per SPG hanya pada shift yang sudah berjalan (jadwal hari ini masuk setelah ada data; jadwal mendatang dikecualikan), dengan satu target per grup merek per shift |
+| Jadwal hari ini | Admin → Hari Ini | Menambah jadwal mendadak untuk sektor yang belum terisi serta mengedit team, personel, supervisi, dan brand |
+| Leaderboard SPG | Admin → Leaderboard SPG | Filter rentang tanggal dan dropdown Nama SPG dengan Pilih Semua; kartu capaian diikuti daftar lengkap penilaian, dengan pencapaian berdasarkan target SPG untuk brand yang terjual serta total omset dan konsumen sesuai rentang tanggal |
+| Success Rate LKK | Admin → Evaluasi → Success Rate LKK | Membandingkan transaksi pembelian dan total bungkus seluruh brand dengan kontak konsumen Supervisi per team dan titik LKK; tampilkan Top 10 serta tabel lengkap tersembunyi dengan filter kota/kabupaten dan kecamatan/sektor |
 | Penyimpanan operasional | `*.csv`, `*.xlsx`, `*.json` | Menyimpan rekap laporan, kontak supervisi, jadwal, master data, dan detail penugasan |
 | Batas geografis | `Surabaya Barat.geojson`, `Gresik.geojson` | Memvalidasi posisi pengguna terhadap wilayah kerja |
 | Sinkronisasi awan | Google Apps Script + Google Spreadsheet; Supabase REST API | Backup dan pemuatan data melalui Google Sheets, serta snapshot backup ke Supabase |
 
 Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
-`reportspg.py`. File aplikasi utama hanya bergantung pada dua modul Python lain:
-`schedule_entry.py` dan `team_brand_sync.py`.
+`reportspg.py` dan memakai modul `schedule_entry.py`, `team_brand_sync.py`,
+`shared_helpers.py`, serta halaman evaluasi di `pages/admin/`.
 
 ## Alur Data
 
@@ -86,73 +87,20 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 ### Pelaporan Supervisi
 
 1. Supervisor memilih lokasi dari penugasan jadwal.
-2. Saat supervisor menambahkan LKK baru, browser mengambil koordinat GPS dan
-   menyimpannya bersama titik tersebut di master lokasi. Nama yang sama atau
-   mirip dengan master akan memunculkan peringatan dan meminta konfirmasi.
-3. Sistem mencatat jumlah kontak manual ke
+2. Sistem mencatat jumlah kontak manual ke
    `rekap_kontak_supervisi.csv`.
-4. Dashboard menggabungkan data supervisi dengan laporan SPG berdasarkan
+3. Dashboard menggabungkan data supervisi dengan laporan SPG berdasarkan
    kecamatan dan warkop/LKK.
-5. Rekap menampilkan jumlah kontak, konsumen beli, jumlah SPG, dan total bungkus.
+4. Rekap menampilkan jumlah kontak, konsumen beli, jumlah SPG, dan total bungkus.
 
-### Penjualan Event
+### Upload Laporan Supervisi
 
-1. Navigasi Streamlit menampilkan **SPG Reguler** dan **Penjualan Event**; sidebar
-   dimulai dalam keadaan tertutup. Halaman Event terpisah dari `reportspg.py` dan
-   dari login/penjualan SPG reguler.
-2. Admin masuk dengan password admin dan membuat event dengan memilih brand dari
-   master rokok. Pada tab **Konfigurasi**, admin memilih brand dari daftar, mengatur
-   harga mobile dan stok awal gudang, lalu menambahkan merchandise dan paket Booth.
-3. Pada tab **Team & stok**, admin mendaftarkan nama team, anggota, dan PIN.
-   Pengaturan stok awal event tetap dilakukan admin pada **Konfigurasi**. Admin juga
-   mencatat rokok pembinaan sebagai pengeluaran non-penjualan dari stok gudang,
-   serta mencatat dana tunai admin yang tersedia untuk bon kembalian.
-4. Team Event masuk menggunakan PIN, lalu mengajukan stok awal per item dan/atau bon
-   uang kembalian awal. Pengajuan tampil sebagai menunggu persetujuan; team dapat
-   mengedit atau menghapusnya selama belum diproses admin. Admin Event mendapat
-   notifikasi jelas dan popup otomatis saat ada permintaan baru (pemeriksaan berkala
-   setiap 10 detik), serta dapat menyetujui atau menolak; stok gudang baru berkurang
-   dan bon hanya disetujui jika dana tunai admin
-   mencukupi. Dana berkurang setelah bon diserahkan, dan bon yang dikembalikan saat
-   rekonsiliasi menambah saldo dana kembali. Admin dapat mencatat penambahan dana
-   selama event berjalan. Pengajuan stok dan bon tambahan berjalan dengan alur
-   persetujuan yang sama. Setelah disetujui, team Mobile membagikan stok dan bon
-   tersebut kepada masing-masing SPG; stok yang belum dibagikan tetap tercatat
-   sebagai saldo team. Setelah form Event dikirim, kolom input kembali ke nilai
-   default agar data entry sebelumnya tidak tertinggal.
-5. Di akhir penjualan, setiap SPG Mobile memasukkan stok akhir rokok dan
-   merchandise, total QRIS kumulatif, serta jumlah uang tunai fisik kumulatif.
-   Laporan Mobile hanya dapat dikirim jika QRIS ditambah tunai aktual sama dengan
-   omzet yang dihitung sistem. Booth tetap memakai satu laporan gabungan dengan
-   input stok akhir per rokok dan jumlah paket terjual per jenis; sistem menghitung
-   komponen paket memakai harga paket. Rokok yang terjual di luar paket dihitung
-   dari selisih stok dan memakai harga mobile. Sistem menampilkan tunai yang
-   seharusnya disetor dan selisihnya untuk laporan Mobile. SPG dapat merevisi
-   laporannya sebelum admin menyelesaikan rekonsiliasi.
-   Tidak perlu mencatat transaksi satu per satu.
-6. Ringkasan admin menampilkan rincian stok awal/tambahan yang dibawa tiap SPG
-   Mobile (Booth tetap gabungan), jumlah rokok terjual satuan/paket, merchandise
-   yang terpakai, sisa dan pengembalian, serta setoran tunai/QRIS dan bon yang
-   dibagikan/dikembalikan. Admin merekonsiliasi setiap SPG secara terpisah; event
-   hanya dapat ditutup setelah laporan dan rekonsiliasi selesai serta semua
-   permintaan tambahan diproses.
-7. Setiap perubahan Event disimpan lokal dan otomatis dicadangkan sebagai snapshot
-   ke tabel khusus Supabase `public.app_event_backups`. Admin juga dapat membuat
-   backup manual atau memuat snapshot terbaru lewat tombol **Backup ke Supabase**
-   dan **Load dari Supabase** di halaman Admin Event. Load mengganti seluruh data
-   Event lokal setelah konfirmasi; perubahan yang dimuat otomatis dicadangkan lagi.
-   Jika koneksi gagal, aplikasi menampilkan peringatan; perubahan lokal tetap tersimpan.
-8. Jika event batal, admin dapat menghapus event dari bagian awal halaman Admin,
-   setelah memilih event, dengan mengetik nama event dan mencentang konfirmasi.
-   Data event aktif terhapus; snapshot backup terdahulu tetap tersimpan.
-   Backup Google Sheets dan snapshot reguler `public.app_backups` tidak mencakup data
-   Event.
-9. Admin dapat mereset seluruh data Event dari tab **Ringkasan** melalui konfirmasi
-   dua tahap. Reset mengosongkan konfigurasi, stok, team, transaksi, dan rekonsiliasi,
-   tetapi mempertahankan nama/tanggal Event; snapshot backup lama tidak dihapus.
-10. Tab **Download laporan** menyediakan file Excel dengan rekap serta rincian stok
-    rokok dan merchandise, rokok pembinaan, stok akhir gudang/team, serta setoran
-    tunai, QRIS, dan pengembalian bon.
+Admin dapat mengimpor CSV atau Excel dari menu **Operasional → Upload Laporan
+Supervisi**. Kolom wajib: `Waktu`, `Promotor`, `Kota_Kab`, `Kecamatan`,
+`Warkop_LKK`, dan `Jumlah_Kontak_Manual`. Excel memakai sheet
+`Rekap_Kontak_Supervisi` jika tersedia, atau sheet pertama. Mode gabung
+menghapus duplikasi berdasarkan waktu, team, wilayah, titik LKK, dan jumlah
+kontak; data disimpan ke `rekap_kontak_supervisi.csv`.
 
 ### Template Jadwal SPG
 
@@ -160,7 +108,9 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
    lalu unduh file Excel.
 2. Template berisi daftar kecamatan Surabaya dan Gresik, kolom Nama Team serta
    Kendaraan/Plat Nomor untuk Senin–Jumat, dan pilihan team/plat dari master data.
-3. Isi jadwal pada file tersebut lalu unggah melalui menu yang sama. Format header
+3. Pada entry jadwal manual, pilihan SPG dan Supervisi hanya berasal dari Master
+   Data. Upload format personel juga menolak nama SPG/Supervisi yang tidak terdaftar.
+4. Isi jadwal pada file tersebut lalu unggah melalui menu yang sama. Format header
    template sudah sesuai dengan validator upload jadwal.
 
 ### Sinkronisasi Google Sheets
@@ -234,10 +184,6 @@ Sinkronisasi menggunakan `SUPABASE_URL` dan `SUPABASE_KEY` yang sama dengan
 snapshot backup. Kunci service-role tetap hanya disimpan di Streamlit secrets atau
 environment. Jika Supabase tidak tersedia, entry tetap tersimpan lokal dan menunggu
 pengiriman ulang; ID unik mencegah duplikasi saat pengiriman dicoba kembali.
-Penjualan SPG dan laporan kontak Supervisi otomatis dikirim saat disimpan. Saat
-Supervisi menambahkan LKK baru, snapshot master lokasi juga otomatis dikirim ke
-`public.app_backups`; jika gagal, aplikasi menampilkan peringatan agar backup dapat
-diulang setelah koneksi pulih.
 
 ## Penyimpanan dan Entitas
 
@@ -245,14 +191,15 @@ diulang setelah koneksi pulih.
 |---|---|
 | Rekap laporan konsumen | `rekap_laporan_spg.csv` |
 | Rekap kontak supervisi | `rekap_kontak_supervisi.csv` |
-| Jadwal SPG | `Jadwal SPG 1.1.xlsx` |
+| Jadwal SPG | `Jadwal SPG AA.xlsx` |
 | Detail penugasan jadwal | `jadwal_spg_detail.json` |
 | Nama team | `master_nama_team.json` |
+| Nama Supervisi | `master_nama_supervisi.json` |
 | Alokasi team dan merek | `master_team_brand.json` |
 | Master merek | `master_brand_rokok.json` |
 | Master target merek | `master_target_brand.json` |
 | Master kendaraan | `master_plat_kendaraan.json` |
-| Master Warkop/LKK | `WarkopLKK_Sudah_Validasi_Geotag.xlsx` (sheet `Data LKK Rapih`, including validated coordinates) |
+| Master Warkop/LKK | `WarkopLKK_Sudah_Validasi_Geotag.xlsx` |
 
 Laporan konsumen memiliki data waktu, promotor/team, plat kendaraan, nama SPG,
 wilayah, kecamatan, warkop/LKK, konsumen, demografi, merek, jumlah bungkus,

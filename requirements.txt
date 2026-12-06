@@ -5,9 +5,8 @@ geopandas>=1.0
 openpyxl>=3.1
 streamlit-js-eval
 shapely>=2.0
-pydeck
+pydeck>=0.8.0
 supabase
 psycopg[binary]>=3.2
 sqlparse>=0.5
 xlsxwriter>=3.1.0
-pydeck>=0.8.0
