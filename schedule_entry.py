@@ -3,7 +3,6 @@ import hmac
 import json
 import os
 import re
-import tempfile
 from datetime import date, datetime, timedelta
 from io import BytesIO
 
@@ -11,10 +10,23 @@ import openpyxl
 import pandas as pd
 import streamlit as st
 
+from shared_helpers import (
+    DEFAULT_BRAND_NAMES,
+    file_mtime as _file_mtime,
+    hash_pin as _hash_pin,
+    is_same_team_reference as _is_same_team_reference,
+    location_columns as _location_columns,
+    named_column as _named_column,
+    normalize_text,
+    parsed_schedule_date as _parsed_schedule_date,
+    write_atomically as _write_atomically,
+    write_dataframe_atomic,
+    write_json_atomic,
+)
 from team_brand_sync import resolve_team_allowed_brands, sync_masters_from_schedule_upload
 
 # Source: config/constants.py
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzk6tqiNonaArNjJt7X0IIhja_D7elgGLkNPE90xmDtvdHwNeq4VhZJQfUU2OE_jiA/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzOkar8Ic0z1xDLleg1CjBTFBZUsRw7DWdnDtSC4nXi5CU7dQCGtQPzkmEYG4PaRNvg/exec"
 
 DB_FILE = "rekap_laporan_spg.csv"
 DB_SUPERVISI_KONTAK_FILE = "rekap_kontak_supervisi.csv"
@@ -26,10 +38,11 @@ STOK_SUPERVISI_FILE = "stok_rokok_supervisi.json"
 MASTER_AKSES_FILE = "master_akses_user.json"
 MASTER_LOKASI_FILE = "WarkopLKK_Sudah_Validasi_Geotag.xlsx"
 MASTER_SPG_FILE = "master_nama_spg.json"
+MASTER_SUPERVISI_FILE = "master_nama_supervisi.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
 MASTER_TEAM_NAME_FILE = "master_nama_team.json"
-JADWAL_SPG_FILE = "Jadwal SPG YC.xlsx"
+JADWAL_SPG_FILE = "Jadwal SPG AA.xlsx"
 LOCKED_LKK_POINT_FILE = "titik_lkk_aktif_team.json"
 WARKOP_VISIT_STATUS_FILE = "status_warkop_kunjungan.json"
 GEOJSON_INDEX_FILE = os.path.join("geojson_by_kecamatan", "_index.json")
@@ -39,7 +52,7 @@ DEFAULT_SPG_PIN = "2233"
 
 DEFAULT_HARGA_KONSUMEN = {
     "D.Super 12": 25000,
-    "D.Super Kretek 12": 17000,
+    "D.Super Kretek 12": 18000,
     "MLD Fresh Cola 16": 32000,
     "D.76 Apel 12": 16000,
     "D.76 Apel Royal 12": 17000,
@@ -53,10 +66,12 @@ DEFAULT_HARGA_KONSUMEN = {
     "LA Ice 16": 36000,
     "LA Ice Purple Boost 16": 36000,
     "LA Ice Mangoboost 16": 36000,
-    "LA Bold 20": 36000,
-    "LA Bold 16": 40000,
-    "LA Bold 16 - Venue Shamrock": 31000,
+    "LA Bold 20": 40000,
+    "LA Bold 16": 31000,
     "LA Bold 20 - Venue Shamrock": 40000,
+    "LA Bold 16 - Venue Shamrock": 31000,
+    
+    
 }
 
 EXPECTED_COLUMNS = [
@@ -110,27 +125,7 @@ KECAMATAN_BY_KOTA = {
     ],
 }
 
-DEFAULT_BRANDS = [
-    "D.Super 12",
-    "D.Super Kretek 12",
-    "MLD Fresh Cola 16",
-    "D.76 Apel 12",
-    "D.76 Apel Royal 12",
-    "Djarum 76 Aksara 12",
-    "Black Matcha K12",
-    "Black Matcha Siro 16",
-    "Black Matcha Kuro 16",
-    "Forte Fuji Apple 20",
-    "Forte Hokkaido Melon 20",
-    "LA Lights 16",
-    "LA Ice 16",
-    "LA Ice Purple Boost 16",
-    "LA Ice Mangoboost 16",
-    "LA Bold 16",
-    "LA Bold 20",
-    "LA Bold 16 - Venue Shamrock",
-    "LA Bold 20 - Venue Shamrock",
-]
+DEFAULT_BRANDS = list(DEFAULT_BRAND_NAMES)
 DEFAULT_SPGS = ["Nanda"]
 DEFAULT_PLATS = ["-"]
 
@@ -154,16 +149,20 @@ DEFAULT_TARGET_RULES = {
     "LA Bold 20": {"target_spg": 40, "target_team": 80, "group": "Bold_Family"},
     "LA Bold 16 - Venue Shamrock": {"target_spg": 25, "target_team": 50, "group": "Venue_Shamrock"},
     "LA Bold 20 - Venue Shamrock": {"target_spg": 25, "target_team": 50, "group": "Venue_Shamrock"},
+
+    
+    
 }
 
 TARGET_GROUP_LABELS = {
     "D_Super": "D. Super (Gabungan)",
-    "D_76_Apel": "D.76 Apel (Gabungan)",
+    "D_76_Apel": "D.76 Apel & Apel Royal (Gabungan)",
     "Black_Matcha": "Black Matcha (Gabungan)",
     "Forte": "Forte (Gabungan)",
     "LA_Family": "LA (Gabungan)",
     "Bold_Family": "Bold (Gabungan)",
-    "Venue_Shamrock": "Venue Shamrock (Gabungan)",
+    "Venue_Shamrock": "Venue_Shamrock (Gabungan)",
+    
 }
 TARGET_GROUP_OPTIONS = {
     "": "Tidak digabungkan",
@@ -175,55 +174,6 @@ TARGET_GROUP_OPTIONS = {
     "Bold_Family": TARGET_GROUP_LABELS["Bold_Family"],
     "Venue_Shamrock": TARGET_GROUP_LABELS["Venue_Shamrock"],
 }
-
-# Source: core/storage.py
-def _file_mtime(path: str) -> int:
-    return os.stat(path).st_mtime_ns if os.path.exists(path) else 0
-
-
-def _write_atomically(path: str, writer) -> None:
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    descriptor, temporary_path = tempfile.mkstemp(
-        dir=directory,
-        prefix=f".{os.path.basename(path)}.",
-        suffix=os.path.splitext(path)[1] or ".tmp",
-    )
-    os.close(descriptor)
-    try:
-        writer(temporary_path)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
-
-
-def write_json_atomic(path: str, data) -> None:
-    def write(temporary_path):
-        with open(temporary_path, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
-
-    _write_atomically(path, write)
-
-
-def write_dataframe_atomic(
-    df: pd.DataFrame,
-    path: str,
-    sheet_name: str = "Sheet1",
-) -> None:
-    extension = os.path.splitext(path)[1].lower()
-    if extension == ".csv":
-        writer = lambda temporary_path: df.to_csv(temporary_path, index=False)
-    elif extension == ".xlsx":
-        writer = lambda temporary_path: df.to_excel(
-            temporary_path,
-            index=False,
-            sheet_name=sheet_name,
-        )
-    else:
-        raise ValueError(f"Format file tidak didukung untuk penulisan atomik: {extension}")
-    _write_atomically(path, writer)
-
 
 @st.cache_data(show_spinner=False)
 def _cached_read_csv(path: str, mtime: int) -> pd.DataFrame:
@@ -407,11 +357,6 @@ def save_master_lokasi_excel(df_excel):
         st.error(f"Gagal menyimpan file Excel: {exc}")
         return False
 
-# Source: core/auth.py
-def _hash_pin(pin_plain: str) -> str:
-    return hashlib.sha256(str(pin_plain or "").strip().encode("utf-8")).hexdigest()
-
-
 def load_master_akses() -> dict:
     """Load PIN/access settings by role and person."""
     data = _read_json_safe(MASTER_AKSES_FILE)
@@ -520,13 +465,6 @@ def reset_session_on_user_change():
     st.session_state["spg_form_nonce"] = st.session_state.get("spg_form_nonce", 0) + 1
     st.session_state["sup_kontak_nonce"] = st.session_state.get("sup_kontak_nonce", 0) + 1
 
-# Source: domain/schedule.py
-def normalize_text(value):
-    if pd.isna(value):
-        return ""
-    return str(value).strip()
-
-
 def load_jadwal_spg():
     if os.path.exists(JADWAL_SPG_FILE):
         try:
@@ -544,46 +482,6 @@ def save_jadwal_spg(df):
     except Exception as exc:
         st.error(f"Gagal menyimpan file Jadwal SPG {JADWAL_SPG_FILE}: {exc}")
         return False
-
-
-def _is_same_team_reference(team_cell, team_name):
-    normalized_cell = " ".join(normalize_text(team_cell).casefold().split())
-    normalized_team = " ".join(normalize_text(team_name).casefold().split())
-    if not normalized_cell or normalized_cell in {"nan", "none"}:
-        return False
-    if normalized_cell == "-":
-        return normalized_cell == normalized_team
-    return normalized_cell == normalized_team
-
-
-def _named_column(frame, *names):
-    normalized_names = {" ".join(name.casefold().split()) for name in names}
-    for column in frame.columns:
-        normalized_column = " ".join(str(column).strip().casefold().split())
-        if normalized_column in normalized_names:
-            return column
-    return None
-
-
-def _location_columns(frame):
-    city_column = next(
-        (column for column in frame.columns if "kota" in str(column).casefold()),
-        None,
-    )
-    district_column = next(
-        (
-            column
-            for column in frame.columns
-            if "kecamatan" in str(column).casefold()
-        ),
-        None,
-    ) or _named_column(frame, "sektor")
-    return city_column, district_column
-
-
-def _parsed_schedule_date(value):
-    parsed = pd.to_datetime(value, errors="coerce")
-    return None if pd.isna(parsed) else parsed.date()
 
 
 def get_schedule_info_for_team(team_name, target_date=None):
@@ -787,28 +685,6 @@ BRANDS_FILE = "master_brand_rokok.json"
 VEHICLES_FILE = "master_plat_kendaraan.json"
 CITIES = ["Surabaya", "Gresik"]
 DEFAULT_VEHICLES = ["L 1234 ABC"]
-DEFAULT_BRANDS = [
-    "D.Super 12",
-    "D.Super Kretek 12",
-    "MLD Fresh Cola 16",
-    "D.76 Apel 12",
-    "D.76 Apel Royal 12",
-    "Djarum 76 Aksara 12",
-    "Black Matcha K12",
-    "Black Matcha Siro 16",
-    "Black Matcha Kuro 16",
-    "Forte Fuji Apple 20",
-    "Forte Hokkaido Melon 20",
-    "LA Lights 16",
-    "LA Ice 16",
-    "LA Ice Purple Boost 16",
-    "LA Ice Mangoboost 16",
-    "LA Bold 16",
-    "LA Bold 20",
-    "LA Bold 16 - Venue Shamrock",
-    "LA Bold 20 - Venue Shamrock",
-]
-
 FLAT_SCHEDULE_REQUIRED_COLS = {
     "tanggal",
     "nama team",
@@ -819,10 +695,6 @@ FLAT_SCHEDULE_REQUIRED_COLS = {
     "kota",
     "sektor",
 }
-
-
-def _file_mtime(path: str) -> int:
-    return os.stat(path).st_mtime_ns if os.path.exists(path) else 0
 
 
 @st.cache_data(show_spinner=False)
@@ -930,7 +802,7 @@ def spg_choices():
 
     choices = []
     seen = set()
-    for value in [*master_spgs, *get_scheduled_spg_names()]:
+    for value in master_spgs:
         name = clean_str_cell(value)
         if name and name.casefold() not in seen:
             seen.add(name.casefold())
@@ -939,14 +811,9 @@ def spg_choices():
 
 
 def supervisi_choices(details=None):
-    schedule_details = details if isinstance(details, dict) else load_details()
-    names = []
-    for record in schedule_details.values():
-        if isinstance(record, dict):
-            names.append(record.get("supervisi", ""))
-
-    access_config = load_master_akses()
-    names.extend((access_config.get("supervisi_pins") or {}).keys())
+    names = read_json(MASTER_SUPERVISI_FILE, [])
+    if not isinstance(names, list):
+        names = []
     choices = []
     seen = set()
     for name in names:
@@ -1258,7 +1125,7 @@ def parse_flat_schedule_header(column):
 
 def _parse_flat_row_schedule_upload(uploaded_file):
     """
-    Parser khusus format tabel baru (`Jadwal SPG YC_2.xlsx`):
+    Parser khusus format tabel baru (`Jadwal SPG AA_2.xlsx`):
     Tanggal | Nama Team | Nama SPG 1 | Nama SPG 2 | Nama Supervisi | Kendaraan / Plat Nomor | Kota | Sektor
     """
     uploaded_file.seek(0)
@@ -1284,14 +1151,34 @@ def _parse_flat_row_schedule_upload(uploaded_file):
     uploaded_details = {}
     uploaded_vehicles = {}
     uploaded_spgs = []
+    master_spgs = spg_choices()
+    master_supervisors = supervisi_choices()
+    spg_lookup = {name.casefold(): name for name in master_spgs}
+    supervisor_lookup = {name.casefold(): name for name in master_supervisors}
 
     for idx, row in raw_df.iterrows():
         row_num = idx + 2
         raw_date = row.get(date_col_src)
         team = clean_str_cell(row.get(team_col_src))
-        spg1 = clean_str_cell(row.get(spg1_col_src))
-        spg2 = clean_str_cell(row.get(spg2_col_src))
-        spv = clean_str_cell(row.get(spv_col_src))
+        spg1_input = clean_str_cell(row.get(spg1_col_src))
+        spg2_input = clean_str_cell(row.get(spg2_col_src))
+        spv_input = clean_str_cell(row.get(spv_col_src))
+        spg1_input = "" if spg1_input == "-" else spg1_input
+        spg2_input = "" if spg2_input == "-" else spg2_input
+        spv_input = "" if spv_input == "-" else spv_input
+        for field_label, input_name, lookup in (
+            ("Nama SPG 1", spg1_input, spg_lookup),
+            ("Nama SPG 2", spg2_input, spg_lookup),
+            ("Nama Supervisi", spv_input, supervisor_lookup),
+        ):
+            if input_name and input_name.casefold() not in lookup:
+                return None, None, None, None, None, None, (
+                    f"Baris {row_num}: {field_label} '{input_name}' tidak terdaftar "
+                    "di Master Data."
+                )
+        spg1 = spg_lookup.get(spg1_input.casefold(), "") if spg1_input else ""
+        spg2 = spg_lookup.get(spg2_input.casefold(), "") if spg2_input else ""
+        spv = supervisor_lookup.get(spv_input.casefold(), "") if spv_input else ""
         plat = clean_str_cell(row.get(plat_col_src))
         kota = clean_str_cell(row.get(kota_col_src))
         sektor = clean_str_cell(row.get(sektor_col_src))
@@ -1859,19 +1746,13 @@ def render_today_add_schedule_form(schedule, city_col, district_col, work_date, 
         json.dumps(brand_options, ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:12]
     supervisors = supervisi_choices(details)
-    supervisor_options = ["", *supervisors, "➕ Tambah nama baru"]
-    supervisor_choice = st.selectbox(
+    supervisor_options = ["", *supervisors]
+    supervisi_name = st.selectbox(
         "Nama Supervisi",
         options=supervisor_options,
         format_func=lambda value: value or "Pilih nama Supervisi",
         key="today_add_supervisor_choice",
     )
-    if supervisor_choice == "➕ Tambah nama baru":
-        supervisi_name = st.text_input(
-            "Nama Supervisi baru", key="today_add_supervisor_new"
-        ).strip()
-    else:
-        supervisi_name = supervisor_choice
 
     with st.form("form_add_schedule_today"):
         col_spg1, col_spg2 = st.columns(2)
@@ -1971,6 +1852,7 @@ def render_today_schedule_editor(work_date: date) -> None:
 
     teams = team_choices()
     spgs = spg_choices()
+    supervisors = supervisi_choices(details)
     entries = []
     for row_index, row in schedule.iterrows():
         team = clean_str_cell(row.get(date_col, ""))
@@ -2015,15 +1897,17 @@ def render_today_schedule_editor(work_date: date) -> None:
                 )
                 col_spv, col_spg1, col_spg2 = st.columns(3)
                 with col_spv:
-                    edited_supervisi = st.text_input(
+                    supervisor_options = ["", *supervisors]
+                    edited_supervisi = st.selectbox(
                         "Nama Supervisi",
-                        value=entry["supervisi"],
+                        options=supervisor_options,
+                        index=supervisor_options.index(entry["supervisi"])
+                        if entry["supervisi"] in supervisor_options
+                        else 0,
+                        format_func=lambda name: name or "Pilih nama Supervisi",
                         key=f"today_spv_{entry_id}",
                     )
                 spg_options = ["", *spgs]
-                for field in ("spg_1", "spg_2"):
-                    if entry[field] and entry[field] not in spg_options:
-                        spg_options.append(entry[field])
                 with col_spg1:
                     edited_spg1 = st.selectbox(
                         "Nama SPG 1",
@@ -2103,16 +1987,12 @@ def render_schedule_entry():
     supervisors = supervisi_choices(details)
 
     def select_supervisor(key):
-        add_new_option = "➕ Tambah nama baru"
-        selected_name = st.selectbox(
+        return st.selectbox(
             "Nama Supervisi",
-            options=["", *supervisors, add_new_option],
+            options=["", *supervisors],
             format_func=lambda name: name or "Pilih nama Supervisi",
-            key=f"{key}_choice",
+            key=key,
         )
-        if selected_name == add_new_option:
-            return st.text_input("Nama Supervisi baru", key=f"{key}_new").strip()
-        return selected_name
 
     districts_by_city = {c: get_geo_districts(c) for c in CITIES}
     team_brands_cache = {}
@@ -2309,11 +2189,18 @@ def render_schedule_entry():
 
                         col_spv_e, col_spg1_e, col_spg2_e = st.columns(3)
                         with col_spv_e:
-                            edited_spv = st.text_input("Nama Supervisi", value=entry["supervisi"], key=f"spv_{entry_id}")
+                            supervisor_options = ["", *supervisors]
+                            edited_spv = st.selectbox(
+                                "Nama Supervisi",
+                                options=supervisor_options,
+                                index=supervisor_options.index(entry["supervisi"])
+                                if entry["supervisi"] in supervisor_options
+                                else 0,
+                                format_func=lambda name: name or "Pilih nama Supervisi",
+                                key=f"spv_{entry_id}",
+                            )
                         with col_spg1_e:
                             edit_spg_options = ["", *spgs]
-                            if entry["spg_1"] and entry["spg_1"] not in edit_spg_options:
-                                edit_spg_options.append(entry["spg_1"])
                             edited_spg1 = st.selectbox(
                                 "Nama SPG 1",
                                 options=edit_spg_options,
@@ -2322,8 +2209,6 @@ def render_schedule_entry():
                                 key=f"spg1_{entry_id}",
                             )
                         with col_spg2_e:
-                            if entry["spg_2"] and entry["spg_2"] not in edit_spg_options:
-                                edit_spg_options.append(entry["spg_2"])
                             edited_spg2 = st.selectbox(
                                 "Nama SPG 2",
                                 options=edit_spg_options,
@@ -2416,7 +2301,7 @@ def render_schedule_entry():
         st.caption(
             "Mendukung file format baru dengan kolom: Tanggal, Nama Team, Nama SPG 1, Nama SPG 2, "
             "Nama Supervisi, Kendaraan / Plat Nomor, Kota, dan Sektor. "
-            "Nama Supervisi, SPG 1 & SPG 2 akan otomatis tampil di portal sesuai jadwal."
+            "Nama SPG dan Supervisi harus sesuai dengan Master Data; nama yang tidak terdaftar ditolak."
         )
 
         template_anchor = st.date_input(
@@ -2542,7 +2427,7 @@ def render_schedule_entry():
                                 extra_str = f" serta {', '.join(extra_msgs)} ditambahkan" if extra_msgs else ""
                                 st.success(
                                     f"Jadwal berhasil diperbarui. {len(uploaded_team_names)} nama team "
-                                    f"dan alokasi brand otomatis disinkronkan{extra_str}."
+                                    f"disinkronkan; alokasi brand mengikuti Master Data atau rules default{extra_str}."
                                 )
                                 st.rerun()
                             st.error(
