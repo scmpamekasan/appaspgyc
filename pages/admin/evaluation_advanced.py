@@ -1284,6 +1284,31 @@ def build_daily_team_target_report(
         selisih_tim = int(realisasi_tim - target_tim)
         capaian_pct = round((realisasi_tim / target_tim) * 100, 1) if target_tim else 0.0
 
+        # Ambil snapshot dari transaksi asli pada tanggal dan team yang sama.
+        # Jangan menggunakan master fee saat ini untuk transaksi historis.
+        source_rows = work.loc[
+            (work["Minggu_Ke"] == m_ke)
+            & (work["Tanggal_Date"] == tgl)
+            & (work["Promotor"] == prom)
+        ]
+        snapshot_values = {}
+        for snapshot_col in (
+            "Fee_SPG_Snapshot", "Fee_Supervisi_Snapshot",
+            "Management_Fee_Mode_Snapshot",
+        ):
+            if snapshot_col not in source_rows.columns or source_rows.empty:
+                snapshot_values[snapshot_col] = pd.NA
+                continue
+            vals = source_rows[snapshot_col].dropna()
+            if snapshot_col == "Management_Fee_Mode_Snapshot":
+                vals = vals.astype(str).str.strip()
+                vals = vals[vals.ne("")]
+            else:
+                vals = pd.to_numeric(vals, errors="coerce").dropna()
+            unique_vals = vals.unique()
+            # Missing or conflicting tariffs must be reviewed, not guessed.
+            snapshot_values[snapshot_col] = unique_vals[0] if len(unique_vals) == 1 and len(vals) == len(source_rows) else pd.NA
+
         team_rows.append(
             {
                 "_minggu_sort": m_sort,
@@ -1297,6 +1322,7 @@ def build_daily_team_target_report(
                 "Selisih_Tim": selisih_tim,
                 "Capaian_Tim_%": capaian_pct,
                 "Status_Tim": "✅ Capai Target" if realisasi_tim >= target_tim else "❌ Tidak Capai",
+                **snapshot_values,
             }
         )
 
