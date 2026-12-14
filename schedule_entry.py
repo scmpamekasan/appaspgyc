@@ -29,7 +29,7 @@ from shared_helpers import (
 from team_brand_sync import resolve_team_allowed_brands, sync_masters_from_schedule_upload
 
 # Source: config/constants.py
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxQiaMNN_tc7YvgO8J0jyFVwIh84TNQ35-oZpJoTTmP5YCfHlbmJN0vKr4P7VLVTIk38g/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycby3PbfYqOGyPXYe-egHwB80OICnCA63GvF4u-7vdniqMMaluwkmEQ64Z6xKztiB9ZA/exec"
 
 DB_FILE = "rekap_laporan_spg.csv"
 DB_SUPERVISI_KONTAK_FILE = "rekap_kontak_supervisi.csv"
@@ -45,7 +45,7 @@ MASTER_SUPERVISI_FILE = "master_nama_supervisi.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
 MASTER_TEAM_NAME_FILE = "master_nama_team.json"
-JADWAL_SPG_FILE = "Jadwal SPG AA.xlsx"
+JADWAL_SPG_FILE = "Jadwal SPG YC.xlsx"
 LOCKED_LKK_POINT_FILE = "titik_lkk_aktif_team.json"
 WARKOP_VISIT_STATUS_FILE = "status_warkop_kunjungan.json"
 GEOJSON_INDEX_FILE = os.path.join("geojson_by_kecamatan", "_index.json")
@@ -1500,7 +1500,7 @@ def parse_flat_schedule_header(column):
 
 def _parse_flat_row_schedule_upload(uploaded_file):
     """
-    Parser khusus format tabel baru (`Jadwal SPG AA_2.xlsx`):
+    Parser khusus format tabel baru (`Jadwal SPG YC_2.xlsx`):
     Tanggal | Nama Team | Nama SPG 1 | Nama SPG 2 | Nama Supervisi | Kendaraan / Plat Nomor | Kota | Sektor
     """
     uploaded_file.seek(0)
