@@ -39,7 +39,7 @@ from shared_helpers import (
     write_json_atomic,
 )
 st.set_page_config(
-    page_title="Ayu Agency | Laporan & Monitoring SPG",
+    page_title="YC Agency | Laporan & Monitoring SPG",
     page_icon="📝",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -79,7 +79,7 @@ from team_brand_sync import resolve_team_allowed_brands
 # KONFIGURASI APLIKASI, NAMA FILE, DAN SKEMA DATA
 # ====================================================
 # Source: config/constants.py
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwF5mjcLr4YQ_F5onegsv6C72ykL-4J3aZduF4srMn6v88sIrHb1vrVVF4lUCeMycQF3w/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycby3PbfYqOGyPXYe-egHwB80OICnCA63GvF4u-7vdniqMMaluwkmEQ64Z6xKztiB9ZA/exec"
 LOCAL_ENV_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "config", ".env"
 )
@@ -115,7 +115,7 @@ MASTER_SUPERVISI_FILE = "master_nama_supervisi.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
 MASTER_TEAM_NAME_FILE = "master_nama_team.json"
-JADWAL_SPG_FILE = "Jadwal SPG AA.xlsx"
+JADWAL_SPG_FILE = "Jadwal SPG YC.xlsx"
 LOCKED_LKK_POINT_FILE = "titik_lkk_aktif_team.json"
 LOCKED_LKK_HISTORY_KEY = "_riwayat_lock_titik_supervisi"
 WARKOP_VISIT_STATUS_FILE = "status_warkop_kunjungan.json"
@@ -4934,7 +4934,7 @@ def render_admin_locations():
                             )
                             st.rerun()
         else:
-            st.info("Belum ada data jadwal pada `Jadwal SPG AA.xlsx`.")
+            st.info("Belum ada data jadwal pada `Jadwal SPG YC.xlsx`.")
 
     with tab_wrk_add:
         st.markdown("#### Tambah titik warkop / LKK baru")
