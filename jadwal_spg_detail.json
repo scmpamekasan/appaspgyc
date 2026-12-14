@@ -1,0 +1,617 @@
+{
+  "2026-12-02 00:00:00|gresik|cerme": {
+    "kota": "Gresik",
+    "team": "Team Matcha AA 3",
+    "spg_1": "Adel",
+    "spg_2": "Dewi",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ],
+    "tanggal": "2026-12-02",
+    "vehicle": "L 1757 AEB - Sigra Abu abu",
+    "kecamatan": "Cerme",
+    "supervisi": "Gusti"
+  },
+  "2026-12-05 00:00:00|gresik|cerme": {
+    "kota": "Gresik",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Nabilla",
+    "spg_2": "Gea",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-12-05",
+    "vehicle": "B 2644 UYA - Avanza Hitam",
+    "kecamatan": "Cerme",
+    "supervisi": "Christian"
+  },
+  "2026-12-01 00:00:00|gresik|manyar": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Arin",
+    "spg_2": "Risky",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-01",
+    "vehicle": "L 1774 BAS - Avanza Hitam",
+    "kecamatan": "Manyar",
+    "supervisi": "Farell"
+  },
+  "2026-12-02 00:00:00|gresik|gresik": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Arin",
+    "spg_2": "Risky",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-02",
+    "vehicle": "L 1774 BAS - Avanza Hitam",
+    "kecamatan": "Gresik",
+    "supervisi": "Thariq"
+  },
+  "2026-12-03 00:00:00|gresik|bungah": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Arin",
+    "spg_2": "Dewi",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-03",
+    "vehicle": "L 1774 BAS - Avanza Hitam",
+    "kecamatan": "Bungah",
+    "supervisi": "Thariq"
+  },
+  "2026-12-05 00:00:00|gresik|gresik": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Grace",
+    "spg_2": "Aqisya",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-05",
+    "vehicle": "L 1774 BAS - Avanza Hitam",
+    "kecamatan": "Gresik",
+    "supervisi": "Thariq"
+  },
+  "2026-11-30 00:00:00|gresik|kebomas": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Adel",
+    "spg_2": "Arin",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-11-30",
+    "vehicle": "L 1774 BAS - Avanza Hitam",
+    "kecamatan": "Kebomas",
+    "supervisi": "Thariq"
+  },
+  "2026-12-04 00:00:00|gresik|kebomas": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Nuri",
+    "spg_2": "Dina",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-04",
+    "vehicle": "L 1774 BAS - Avanza Hitam",
+    "kecamatan": "Kebomas",
+    "supervisi": "Thariq"
+  },
+  "2026-11-30 00:00:00|gresik|menganti": {
+    "kota": "Gresik",
+    "team": "Team Matcha AA 3",
+    "spg_1": "Nanda",
+    "spg_2": "Aqisya",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ],
+    "tanggal": "2026-11-30",
+    "vehicle": "L 1757 AEB - Sigra Abu abu",
+    "kecamatan": "Menganti",
+    "supervisi": "Gusti"
+  },
+  "2026-12-03 00:00:00|gresik|menganti": {
+    "kota": "Gresik",
+    "team": "Team Matcha AA 3",
+    "spg_1": "Adel",
+    "spg_2": "Grace",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ],
+    "tanggal": "2026-12-03",
+    "vehicle": "L 1757 AEB - Sigra Abu abu",
+    "kecamatan": "Menganti",
+    "supervisi": "Zein"
+  },
+  "2026-12-07 00:00:00|surabaya|tandes": {
+    "kota": "Surabaya",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Aqisya",
+    "spg_2": "Dewi",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-12-07",
+    "vehicle": "L 1176 BAN - Calya Putih",
+    "kecamatan": "Tandes",
+    "supervisi": "Tajudin"
+  },
+  "2026-12-08 00:00:00|gresik|kedamean": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Adel",
+    "spg_2": "Arin",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-08",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "kecamatan": "Kedamean",
+    "supervisi": "Tajudin"
+  },
+  "2026-12-08 00:00:00|surabaya|wiyung": {
+    "kota": "Surabaya",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Aqisya",
+    "spg_2": "Dewi",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ],
+    "tanggal": "2026-12-08",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "kecamatan": "Wiyung",
+    "supervisi": "Christian"
+  },
+  "2026-12-10 00:00:00|gresik|menganti": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Dewi",
+    "spg_2": "Risky",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-10",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "kecamatan": "Menganti",
+    "supervisi": "Christian"
+  },
+  "2026-12-12 00:00:00|surabaya|wiyung": {
+    "kota": "Surabaya",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Lia",
+    "spg_2": "Aqisya",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ],
+    "tanggal": "2026-12-12",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "kecamatan": "Wiyung",
+    "supervisi": "Naufal"
+  },
+  "2026-11-30 00:00:00|surabaya|bubutan": {
+    "kota": "Surabaya",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Risky",
+    "spg_2": "Rahmalita",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-11-30",
+    "vehicle": "B 2644 UYA - Avanza Hitam",
+    "kecamatan": "Bubutan",
+    "supervisi": "Christian"
+  },
+  "2026-12-01 00:00:00|gresik|driyorejo": {
+    "kota": "Gresik",
+    "team": "Team Matcha AA 3",
+    "spg_1": "Dewi",
+    "spg_2": "Adel",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ],
+    "tanggal": "2026-12-01",
+    "vehicle": "L 1757 AEB - Sigra Abu abu",
+    "kecamatan": "Driyorejo",
+    "supervisi": "Gusti"
+  },
+  "2026-12-03 00:00:00|surabaya|genteng": {
+    "kota": "Surabaya",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Nanda",
+    "spg_2": "Aqisya",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-12-03",
+    "vehicle": "B 2644 UYA - Avanza Hitam",
+    "kecamatan": "Genteng",
+    "supervisi": "Christian"
+  },
+  "2026-12-04 00:00:00|gresik|driyorejo": {
+    "kota": "Gresik",
+    "team": "Team Matcha AA 3",
+    "spg_1": "Dewi",
+    "spg_2": "Adel",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ],
+    "tanggal": "2026-12-04",
+    "vehicle": "L 1757 AEB - Sigra Abu abu",
+    "kecamatan": "Driyorejo",
+    "supervisi": "Zein"
+  },
+  "2026-12-04 00:00:00|surabaya|bubutan": {
+    "kota": "Surabaya",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Aqisya",
+    "spg_2": "Nanda",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-12-04",
+    "vehicle": "B 2644 UYA - Avanza Hitam",
+    "kecamatan": "Bubutan",
+    "supervisi": "Christian"
+  },
+  "2026-12-05 00:00:00|surabaya|genteng": {
+    "kota": "Surabaya",
+    "team": "Team Matcha AA 3",
+    "spg_1": "Adel",
+    "spg_2": "Dewi",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ],
+    "tanggal": "2026-12-05",
+    "vehicle": "L 1757 AEB - Sigra Abu abu",
+    "kecamatan": "Genteng",
+    "supervisi": "Tajudin"
+  },
+  "2026-12-05 00:00:00|surabaya|sawahan": {
+    "kota": "Surabaya",
+    "team": "Team Venue/Event LA Bold -Shamrock",
+    "spg_1": "Arin",
+    "spg_2": "Anissa",
+    "brands": [
+      "LA Bold 16 - Venue Shamrock",
+      "LA Bold 20 - Venue Shamrock"
+    ],
+    "tanggal": "2026-12-05",
+    "vehicle": "L 1602 XW - Armada Kantor",
+    "kecamatan": "Sawahan",
+    "supervisi": "Farell"
+  },
+  "2026-12-09 00:00:00|gresik|driyorejo": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Adel",
+    "spg_2": "Risky",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-09",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "kecamatan": "Driyorejo",
+    "supervisi": "Christian"
+  },
+  "2026-12-08 00:00:00|surabaya|asemrowo": {
+    "tanggal": "2026-12-08",
+    "kota": "Surabaya",
+    "kecamatan": "Asemrowo",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Nanda",
+    "spg_2": "Ceina",
+    "supervisi": "Naufal",
+    "vehicle": "L 1176 BAN - Calya Putih",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ]
+  },
+  "2026-12-07 00:00:00|gresik|wringinanom": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Risky",
+    "spg_2": "Arin",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-07",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "kecamatan": "Wringinanom",
+    "supervisi": "Christian"
+  },
+  "2026-12-01 00:00:00|surabaya|krembangan": {
+    "kota": "Surabaya",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Nanda",
+    "spg_2": "Aqisya",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-12-01",
+    "vehicle": "B 2644 UYA - Avanza Hitam",
+    "kecamatan": "Krembangan",
+    "supervisi": "Christian"
+  },
+  "2026-12-07 00:00:00|surabaya|sambikerep": {
+    "kota": "Surabaya",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Nuri",
+    "spg_2": "Anggun",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ],
+    "tanggal": "2026-12-07",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "kecamatan": "Sambikerep",
+    "supervisi": "Farell"
+  },
+  "2026-12-11 00:00:00|surabaya|sambikerep": {
+    "kota": "Surabaya",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Lia",
+    "spg_2": "Aqisya",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ],
+    "tanggal": "2026-12-11",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "kecamatan": "Sambikerep",
+    "supervisi": "Naufal"
+  },
+  "2026-12-04 00:00:00|surabaya|dukuh pakis": {
+    "kota": "Surabaya",
+    "team": "Team Venue/Event LA Bold -Shamrock",
+    "spg_1": "Arin",
+    "spg_2": "Anissa",
+    "brands": [
+      "LA Bold 16 - Venue Shamrock",
+      "LA Bold 20 - Venue Shamrock"
+    ],
+    "tanggal": "2026-12-04",
+    "vehicle": "L 1602 XW - Armada Kantor",
+    "kecamatan": "Dukuh Pakis",
+    "supervisi": "Zein"
+  },
+  "2026-12-09 00:00:00|surabaya|lakarsantri": {
+    "tanggal": "2026-12-09",
+    "kota": "Surabaya",
+    "kecamatan": "Lakarsantri",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Aqisya",
+    "spg_2": "Risky",
+    "supervisi": "Naufal",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ]
+  },
+  "2026-12-11 00:00:00|gresik|duduksampeyan": {
+    "kota": "Gresik",
+    "team": "Team Super AA 2",
+    "spg_1": "Adel",
+    "spg_2": "Nanda",
+    "brands": [
+      "D.Super 12",
+      "D.Super Kretek 12"
+    ],
+    "tanggal": "2026-12-11",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "kecamatan": "Duduksampeyan",
+    "supervisi": "Christian"
+  },
+  "2026-12-11 00:00:00|surabaya|dukuh pakis": {
+    "kota": "Surabaya",
+    "team": "Team Venue/Event LA Bold -Shamrock",
+    "spg_1": "Arin",
+    "spg_2": "Anissa",
+    "brands": [
+      "LA Bold 16 - Venue Shamrock",
+      "LA Bold 20 - Venue Shamrock"
+    ],
+    "tanggal": "2026-12-11",
+    "vehicle": "L 1602 XW - Armada Kantor",
+    "kecamatan": "Dukuh Pakis",
+    "supervisi": "Gusti"
+  },
+  "2026-12-12 00:00:00|surabaya|dukuh pakis": {
+    "kota": "Surabaya",
+    "team": "Team Venue/Event LA Bold -Shamrock",
+    "spg_1": "Arin",
+    "spg_2": "Anissa",
+    "brands": [
+      "LA Bold 16 - Venue Shamrock",
+      "LA Bold 20 - Venue Shamrock"
+    ],
+    "tanggal": "2026-12-12",
+    "vehicle": "L 1602 XW - Armada Kantor",
+    "kecamatan": "Dukuh Pakis",
+    "supervisi": "Gusti"
+  },
+  "2026-12-10 00:00:00|surabaya|karangpilang": {
+    "kota": "Surabaya",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Nanda",
+    "spg_2": "Aqisya",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ],
+    "tanggal": "2026-12-10",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "kecamatan": "Karangpilang",
+    "supervisi": "Naufal"
+  },
+  "2026-12-02 00:00:00|surabaya|pabean cantian": {
+    "kota": "Surabaya",
+    "team": "Team Apel Royal AA 2",
+    "spg_1": "Nanda",
+    "spg_2": "Aci",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ],
+    "tanggal": "2026-12-02",
+    "vehicle": "B 2644 UYA - Avanza Hitam",
+    "kecamatan": "Pabean Cantian",
+    "supervisi": "Christian"
+  },
+  "2026-12-10 00:00:00|gresik|cerme": {
+    "tanggal": "2026-12-10",
+    "kota": "Gresik",
+    "kecamatan": "Cerme",
+    "team": "Team Apel Royal AA 1",
+    "spg_1": "Alma",
+    "spg_2": "Anggun",
+    "supervisi": "Thariq",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ]
+  },
+  "2026-12-10 00:00:00|gresik|dukun": {
+    "tanggal": "2026-12-10",
+    "kota": "Gresik",
+    "kecamatan": "Dukun",
+    "team": "Team 76 Aksara 1",
+    "spg_1": "Aci",
+    "spg_2": "Grace",
+    "supervisi": "Farell",
+    "vehicle": "N 1103 ABT - Calya Putih",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ]
+  },
+  "2026-12-10 00:00:00|gresik|manyar": {
+    "tanggal": "2026-12-10",
+    "kota": "Gresik",
+    "kecamatan": "Manyar",
+    "team": "Team Matcha AA 2",
+    "spg_1": "Risky",
+    "spg_2": "Nabilla",
+    "supervisi": "Naufal",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ]
+  },
+  "2026-12-10 00:00:00|surabaya|karang pilang": {
+    "tanggal": "2026-12-10",
+    "kota": "Surabaya",
+    "kecamatan": "Karang Pilang",
+    "team": "Team 76 Aksara 2",
+    "spg_1": "Nanda",
+    "spg_2": "Aqisya",
+    "supervisi": "Tajudin",
+    "vehicle": "N 1103 ABT - Calya Putih",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ]
+  },
+  "2026-12-11 00:00:00|gresik|bungah": {
+    "tanggal": "2026-12-11",
+    "kota": "Gresik",
+    "kecamatan": "Bungah",
+    "team": "Team 76 Aksara 1",
+    "spg_1": "",
+    "spg_2": "",
+    "supervisi": "",
+    "vehicle": "N 1103 ABT - Calya Putih",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ]
+  },
+  "2026-12-11 00:00:00|gresik|kebomas": {
+    "tanggal": "2026-12-11",
+    "kota": "Gresik",
+    "kecamatan": "Kebomas",
+    "team": "Team Matcha AA 2",
+    "spg_1": "",
+    "spg_2": "",
+    "supervisi": "",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ]
+  },
+  "2026-12-12 00:00:00|gresik|gresik": {
+    "tanggal": "2026-12-12",
+    "kota": "Gresik",
+    "kecamatan": "Gresik",
+    "team": "Team Matcha AA 2",
+    "spg_1": "",
+    "spg_2": "",
+    "supervisi": "",
+    "vehicle": "L 1774 BAS - Avanza Silver",
+    "brands": [
+      "Black Matcha K12",
+      "Black Matcha Siro 16",
+      "Black Matcha Kuro 16"
+    ]
+  },
+  "2026-12-12 00:00:00|gresik|menganti": {
+    "tanggal": "2026-12-12",
+    "kota": "Gresik",
+    "kecamatan": "Menganti",
+    "team": "Team Apel Royal AA 1",
+    "spg_1": "",
+    "spg_2": "",
+    "supervisi": "",
+    "vehicle": "L 1233 BBO - Avanza Hitam",
+    "brands": [
+      "D.76 Apel 12",
+      "D.76 Apel Royal 12"
+    ]
+  },
+  "2026-12-12 00:00:00|gresik|panceng": {
+    "tanggal": "2026-12-12",
+    "kota": "Gresik",
+    "kecamatan": "Panceng",
+    "team": "Team 76 Aksara 1",
+    "spg_1": "",
+    "spg_2": "",
+    "supervisi": "",
+    "vehicle": "N 1103 ABT - Calya Putih",
+    "brands": [
+      "Djarum 76 Aksara 12"
+    ]
+  }
+}

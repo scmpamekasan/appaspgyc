@@ -1,7 +1,9 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
+from datetime import date, datetime
 
 import pandas as pd
 
@@ -27,6 +29,86 @@ DEFAULT_BRAND_NAMES = (
     "LA Bold 16 - Venue Shamrock",
     "LA Bold 20 - Venue Shamrock",
 )
+
+_ISO_DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:([ T])(.*))?$")
+_DISPLAY_DATE_PREFIX = re.compile(r"^(\d{2}-\d{2}-\d{4})(?:([ T])(.*))?$")
+
+
+def _is_date_column(column) -> bool:
+    normalized = str(column).strip().casefold().replace(" ", "_")
+    return (
+        "tanggal" in normalized
+        or normalized.endswith("_date")
+        or normalized in {"waktu", "created_at", "updated_at", "timestamp", "dibuat_pada"}
+    )
+
+
+def format_date_for_display(value):
+    """Render ISO dates as DD-MM-YYYY without changing stored values."""
+    if pd.isna(value):
+        return value
+    if isinstance(value, (datetime, date, pd.Timestamp)):
+        formatted = value.strftime("%d-%m-%Y")
+        if isinstance(value, datetime) and value.time() != datetime.min.time():
+            formatted += value.strftime(" %H:%M:%S")
+        return formatted
+    if not isinstance(value, str):
+        return value
+
+    text = value.strip()
+    match = _ISO_DATE_PREFIX.fullmatch(text)
+    if not match:
+        return value
+    try:
+        parsed = datetime.strptime(match.group(1), "%Y-%m-%d")
+    except ValueError:
+        return value
+    suffix = match.group(3)
+    if suffix is not None:
+        suffix = " " + suffix if match.group(2) == "T" else match.group(2) + suffix
+    return parsed.strftime("%d-%m-%Y") + (suffix or "")
+
+
+def format_date_for_storage(value):
+    """Normalize DD-MM-YYYY display dates back to ISO for persistence."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    match = _DISPLAY_DATE_PREFIX.fullmatch(text)
+    if not match:
+        return value
+    try:
+        parsed = datetime.strptime(match.group(1), "%d-%m-%Y")
+    except ValueError:
+        return value
+    suffix = match.group(3)
+    if suffix is not None:
+        suffix = " " + suffix if match.group(2) == "T" else match.group(2) + suffix
+    return parsed.strftime("%Y-%m-%d") + (suffix or "")
+
+
+def format_dataframe_dates_for_display(dataframe):
+    """Return a display-only copy with ISO date columns rendered day-first."""
+    if not isinstance(dataframe, pd.DataFrame):
+        return dataframe
+
+    formatted = dataframe.copy()
+    for column in formatted.columns:
+        if _is_date_column(column):
+            formatted[column] = formatted[column].map(format_date_for_display)
+    return formatted
+
+
+def format_dataframe_dates_for_storage(dataframe):
+    """Return a copy with displayed DD-MM-YYYY date fields normalized to ISO."""
+    if not isinstance(dataframe, pd.DataFrame):
+        return dataframe
+
+    normalized = dataframe.copy()
+    for column in normalized.columns:
+        if _is_date_column(column):
+            normalized[column] = normalized[column].map(format_date_for_storage)
+    return normalized
 
 
 def file_mtime(path: str) -> int:
@@ -123,5 +205,7 @@ def location_columns(frame):
 
 
 def parsed_schedule_date(value):
-    parsed = pd.to_datetime(value, errors="coerce")
+    text = str(value).strip()
+    dayfirst = not bool(re.match(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}", text))
+    parsed = pd.to_datetime(value, dayfirst=dayfirst, errors="coerce")
     return None if pd.isna(parsed) else parsed.date()

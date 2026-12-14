@@ -55,6 +55,10 @@ flowchart TB
 | Filter Dashboard Utama | Admin → Dashboard | Rentang tanggal dan dropdown brand dengan Pilih Semua untuk ringkasan, tabel penjualan, dan grafik batang |
 | Pengaturan geotag | Admin → Pengaturan Geotag | Mengatur apakah laporan penjualan SPG wajib berada di dalam poligon |
 | Jadwal hari ini | Admin → Hari Ini | Menambah jadwal mendadak untuk sektor yang belum terisi serta mengedit team, personel, supervisi, dan brand |
+| Log perubahan jadwal | Admin → Operasional → Log Perubahan Jadwal | Menampilkan penambahan, penghapusan, dan perubahan team/SPG/Supervisi beserta lokasi dan waktu; filter berdasarkan rentang tanggal, jenis, dan nama personel |
+| Evaluasi Budget | Admin → Evaluasi Budget | Rekap fee SPG, Supervisi, Management, dan Cost Ratio dengan filter tahun/bulan/team; omzet memakai jumlah bungkus × harga konsumen master |
+| Master Fee SPG & Supervisi | Admin → Master Data | Mengatur fee harian SPG dan Supervisi yang juga dipakai perhitungan tagihan |
+| Master Management Fee | Admin → Master Data | Memilih skema 15%/10% berdasarkan target atau default 10%; pilihan tersimpan di JSON dan dicadangkan |
 | Leaderboard SPG | Admin → Leaderboard SPG | Filter rentang tanggal dan dropdown Nama SPG dengan Pilih Semua; kartu capaian diikuti daftar lengkap penilaian, dengan pencapaian berdasarkan target SPG untuk brand yang terjual serta total omset dan konsumen sesuai rentang tanggal |
 | Success Rate LKK | Admin → Evaluasi → Success Rate LKK | Membandingkan transaksi pembelian dan total bungkus seluruh brand dengan kontak konsumen Supervisi per team dan titik LKK; tampilkan Top 10 serta tabel lengkap tersembunyi dengan filter kota/kabupaten dan kecamatan/sektor |
 | Penyimpanan operasional | `*.csv`, `*.xlsx`, `*.json` | Menyimpan rekap laporan, kontak supervisi, jadwal, master data, dan detail penugasan |
@@ -95,8 +99,9 @@ Alur SPG dan supervisi, rekap laporan, serta seluruh halaman admin berada di
 
 ### Upload Laporan Supervisi
 
-Admin dapat mengimpor CSV atau Excel dari menu **Operasional → Upload Laporan
-Supervisi**. Kolom wajib: `Waktu`, `Promotor`, `Kota_Kab`, `Kecamatan`,
+Admin dapat mengimpor CSV atau Excel dari menu **Operasional → Upload Data**,
+lalu pilih tab **Supervisi**. Upload penjualan tersedia di tab **Penjualan** pada
+menu yang sama. Kolom wajib: `Waktu`, `Promotor`, `Kota_Kab`, `Kecamatan`,
 `Warkop_LKK`, dan `Jumlah_Kontak_Manual`. Excel memakai sheet
 `Rekap_Kontak_Supervisi` jika tersedia, atau sheet pertama. Mode gabung
 menghapus duplikasi berdasarkan waktu, team, wilayah, titik LKK, dan jumlah
@@ -111,15 +116,62 @@ kontak; data disimpan ke `rekap_kontak_supervisi.csv`.
 3. Pada entry jadwal manual, pilihan SPG dan Supervisi hanya berasal dari Master
    Data. Upload format personel juga menolak nama SPG/Supervisi yang tidak terdaftar.
 4. Isi jadwal pada file tersebut lalu unggah melalui menu yang sama. Format header
-   template sudah sesuai dengan validator upload jadwal.
+   template sudah sesuai dengan validator upload jadwal. Kolom tanggal memakai
+   `YYYY-MM-DD` (contoh `2026-11-30`), tanpa jam; format yang sama digunakan pada
+   unduhan jadwal dan backup/restore Google Sheets.
+
+### Log Perubahan Jadwal
+
+Perubahan yang disimpan melalui entry jadwal, editor **Hari Ini**, penghapusan,
+dan penggantian jadwal melalui Excel dicatat pada `jadwal_perubahan_log.json`.
+Log menyimpan kondisi sebelum/sesudah, tanggal kerja, lokasi, team, SPG,
+Supervisi, kendaraan/brand bila tersedia, waktu perubahan, serta peran pelaku.
+Riwayat dimulai saat fitur log diterapkan; jadwal lama tidak diubah atau
+direkonstruksi. Login admin saat ini memakai kata sandi bersama, sehingga log
+hanya dapat menyebut peran **Admin**, bukan identitas orang tertentu.
+Log disertakan dalam snapshot backup Supabase. Perubahan langsung di luar form
+jadwal aplikasi dan kegagalan penyimpanan parsial tidak dapat dipastikan tercatat.
 
 ### Sinkronisasi Google Sheets
 
-1. Tombol backup mengirim rekap laporan, rekap supervisi, jadwal, dan master warkop
-   melalui HTTP POST ke Google Apps Script.
-2. Tombol load menerima data hasil bacaan Sheet, lalu menulisnya kembali ke CSV/Excel
-   lokal.
-3. Operasi sinkronisasi terjadi atas permintaan pengguna melalui kontrol admin.
+1. Tombol backup mengirim snapshot lengkap melalui HTTP POST ke Google Apps Script:
+   empat dataset utama dan 18 data master (22 tab), termasuk Master Fee SPG &
+   Supervisi serta Master Management Fee.
+2. Tombol load menerima snapshot dari Sheet, menampilkan pratinjau, lalu menulisnya
+   kembali ke CSV/Excel dan file master lokal. Bagian yang tidak ada pada snapshot
+   lama dipertahankan.
+3. Atur `GOOGLE_SHEET_TOKEN` pada Streamlit secrets atau environment. Apps Script
+   harus mengembalikan daftar `updated_sheets` setelah backup dan `loaded_sheets`
+   beserta `datasets`/`master_data` setelah load. Jika konfirmasi tab tidak tersedia,
+   deploy ulang Apps Script sebelum menggunakan backup/restore.
+4. Source Apps Script ada di [GoogleAppsScript.gs](./GoogleAppsScript.gs). Salin ke
+   project Apps Script yang terhubung ke Spreadsheet, lalu atur Script Properties
+   `GOOGLE_SHEET_TOKEN` dengan nilai yang sama seperti di Streamlit. Untuk project
+   standalone, tambahkan `SPREADSHEET_ID`. Setelah itu deploy Web App sebagai versi
+   baru (execute as pemilik script; akses `Anyone`, token tetap divalidasi), lalu perbarui
+   `WEB_APP_URL` aplikasi dengan URL deployment tersebut.
+
+### Evaluasi Budget dan Master Fee
+
+Menu **Admin → Master Data → Fee SPG & Supervisi** menyimpan nominal harian pada
+`master_fee_spg_supervisi.json`. Master menyediakan pilihan tarif Lama (SPG
+Rp350.000/orang/hari dan Supervisi Rp200.000/unit/hari) atau tarif Baru
+(contoh awal: SPG Rp450.000/orang/hari dan Supervisi Rp250.000/unit/hari);
+keduanya dapat disunting dan tarif Lama aktif secara default. Tarif yang dipilih
+digunakan dalam perhitungan Budget/tagihan. Tagihan menghitung satu unit Supervisi
+untuk setiap dua SPG, sesuai rumus tagihan. Menu **Admin → Evaluasi → Evaluasi Budget**
+menghitung biaya harian dari jumlah SPG unik yang memiliki transaksi pada
+setiap team/hari, ditambah Fee Supervisi dan Management Fee sesuai skema master
+yang dipilih. Cost Ratio adalah total biaya tersebut dibagi omzet Rupiah
+(jumlah bungkus × harga konsumen di Master Harga); bila omzet nol, rasio
+ditampilkan sebagai “—”. Filter Tahun, Bulan, dan Nama Team berlaku untuk kedua
+tab.
+
+Menu **Admin → Master Data → Management Fee** menyediakan dua pilihan yang
+saling eksklusif: 15% jika target tercapai dan 10% jika tidak tercapai, atau
+Default Management Fee 10% untuk semua kondisi. Pilihan disimpan di
+`master_management_fee.json`, dimasukkan ke backup/restore Google Sheets dan
+Supabase, dan digunakan kembali setelah refresh atau reboot.
 
 ### Password Admin
 
@@ -134,7 +186,9 @@ ADMIN_PASSWORD = "<strong-random-password>"
 
 1. Tombol **Backup ke Supabase** menyimpan snapshot ke tabel
    `public.app_backups` melalui Supabase REST API. Snapshot mencakup rekap laporan,
-   rekap supervisi, jadwal, master warkop, dan file master JSON.
+   rekap supervisi, jadwal, dan file master JSON. Master daftar Warkop/LKK serta
+   status kunjungannya tidak disertakan; riwayat laporan dan titik GPS yang dikunci
+   Supervisi tetap dicadangkan.
 2. Buat tabel berikut di SQL Editor Supabase:
 
    ```sql
@@ -147,9 +201,10 @@ ADMIN_PASSWORD = "<strong-random-password>"
    alter table public.app_backups enable row level security;
    ```
 
-3. Atur `SUPABASE_URL` dan `SUPABASE_KEY` pada Streamlit secrets atau environment.
-   `SUPABASE_KEY` harus berupa service-role key karena tabel tidak membuka akses
-   insert publik; simpan hanya di server dan jangan masukkan ke source code.
+3. Atur `SUPABASE_URL` dan `SUPABASE_KEY` pada Streamlit secrets, environment,
+   atau file lokal `config/.env`. `SUPABASE_KEY` harus berupa service-role key
+   karena tabel tidak membuka akses insert publik; simpan hanya di server dan
+   jangan masukkan ke source code atau commit.
 
    Contoh `.streamlit/secrets.toml`:
 
@@ -159,9 +214,10 @@ ADMIN_PASSWORD = "<strong-random-password>"
    ```
 
 4. Backup disimpan sebagai satu baris per operasi. Tombol **Load dari Supabase**
-   mengambil backup terbaru lalu mengganti seluruh data lokal yang tercakup dalam
-   snapshot, termasuk CSV, Excel, dan master JSON. Pemuatan Google Sheets tetap
-   tersedia secara terpisah.
+   mengambil backup terbaru lalu mengganti data lokal yang tercakup dalam snapshot.
+   Master Warkop/LKK dan status kunjungan lokal dipertahankan saat restore, termasuk
+   ketika snapshot lama masih memuat data tersebut. Pemuatan Google Sheets tetap
+   mencakup master Warkop/LKK dan tersedia secara terpisah.
 
 ### Sinkronisasi Entry SPG dan Supervisi
 

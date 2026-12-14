@@ -1,0 +1,11 @@
+{
+  "mode": "baru",
+  "fee_lama": {
+    "fee_spg_per_hari": 350000,
+    "fee_supervisi_per_hari": 200000
+  },
+  "fee_baru": {
+    "fee_spg_per_hari": 450000,
+    "fee_supervisi_per_hari": 250000
+  }
+}

@@ -11,8 +11,7 @@
   },
   "MLD Fresh Cola 16": {
     "target_spg": 40,
-    "target_team": 80,
-    "group": "D_Super"
+    "target_team": 80
   },
   "D.76 Apel Royal 12": {
     "target_spg": 50,
@@ -44,19 +43,18 @@
     "group": "Black_Matcha"
   },
   "Forte Fuji Apple 20": {
-    "target_spg": 30,
-    "target_team": 60,
+    "target_spg": 35,
+    "target_team": 70,
     "group": "Forte"
   },
   "Forte Hokkaido Melon 20": {
-    "target_spg": 30,
-    "target_team": 60,
+    "target_spg": 35,
+    "target_team": 70,
     "group": "Forte"
   },
   "LA Lights 16": {
     "target_spg": 40,
-    "target_team": 80,
-    "group": "LA_Family"
+    "target_team": 80
   },
   "LA Ice 16": {
     "target_spg": 40,
@@ -93,5 +91,4 @@
     "target_team": 50,
     "group": "Venue_Shamrock"
   }
-    
 }
