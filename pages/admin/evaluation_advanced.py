@@ -1460,10 +1460,28 @@ def _build_billing_invoice_png_bytes(
         .map(lambda n: math.ceil(int(n) / 2) if int(n) > 0 else 0)
         .sum()
     )
-    total_fee_spg = int(grand_row["Fee_SPG"]) if grand_row is not None and grand_row.get("Fee_SPG", "") != "" else 0
-    total_fee_spv = int(grand_row["Fee_Supervisi"]) if grand_row is not None and grand_row.get("Fee_Supervisi", "") != "" else 0
-    total_mgmt = int(grand_row["Management_Fee"]) if grand_row is not None and grand_row.get("Management_Fee", "") != "" else 0
-    grand_total = int(grand_row["Total_Tagihan_Harian"]) if grand_row is not None and grand_row.get("Total_Tagihan_Harian", "") != "" else 0
+    def _safe_invoice_total(row, column):
+        """Treat missing invoice amounts as zero, without evaluating pd.NA as bool."""
+        if row is None or column not in row:
+            return 0
+        value = row[column]
+        try:
+            if value is None or bool(pd.isna(value)):
+                return 0
+        except (TypeError, ValueError):
+            return 0
+        if isinstance(value, str) and not value.strip():
+            return 0
+        try:
+            amount = float(value)
+            return int(amount) if math.isfinite(amount) else 0
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    total_fee_spg = _safe_invoice_total(grand_row, "Fee_SPG")
+    total_fee_spv = _safe_invoice_total(grand_row, "Fee_Supervisi")
+    total_mgmt = _safe_invoice_total(grand_row, "Management_Fee")
+    grand_total = _safe_invoice_total(grand_row, "Total_Tagihan_Harian")
 
     try:
         from PIL import Image, ImageDraw, ImageFont
