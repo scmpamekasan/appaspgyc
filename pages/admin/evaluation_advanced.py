@@ -1809,7 +1809,7 @@ def _build_billing_excel_bytes(harian_filt: pd.DataFrame) -> bytes:
     df_out = build_daily_team_billing_df(harian_filt)
     buffer = BytesIO()
 
-    currency_cols = {"Fee_SPG", "Fee_Supervisi", "Management_Fee", "Total_Tagihan_Harian"}
+    currency_cols = {"Fee_SPG", "Fee_Supervisi", "Management_Fee", "Total_Tagihan_Harian", "Fee_SPG_Snapshot", "Fee_Supervisi_Snapshot"}
     numeric_cols = currency_cols | {"Jumlah_SPG", "Target_SPG", "Realisasi_Tim", "Target_Tim", "Capaian_Tim_%", "Fee_SPG_Snapshot", "Fee_Supervisi_Snapshot"}
     # All quantitative columns, including future additions, use integer display.
     numeric_cols |= {col for col in df_out.columns if pd.api.types.is_numeric_dtype(df_out[col])}
@@ -1820,10 +1820,10 @@ def _build_billing_excel_bytes(harian_filt: pd.DataFrame) -> bytes:
         writer.sheets["Tagihan_Harian_Team"] = ws
         fmt_header = wb.add_format({"bold": True, "bg_color": "#1F2937", "font_color": "#FFFFFF", "border": 1, "align": "center", "valign": "vcenter"})
         fmt_text = wb.add_format({"border": 1})
-        fmt_number = wb.add_format({"num_format": "0", "border": 1})
+        fmt_number = wb.add_format({"num_format": "@", "border": 1})
         fmt_currency = wb.add_format({"num_format": '@', "border": 1})
         fmt_total_lbl = wb.add_format({"bold": True, "bg_color": "#FEF3C7", "border": 1})
-        fmt_total_num = wb.add_format({"bold": True, "bg_color": "#FEF3C7", "num_format": "0", "border": 1})
+        fmt_total_num = wb.add_format({"bold": True, "bg_color": "#FEF3C7", "num_format": "@", "border": 1})
         fmt_total_currency = wb.add_format({"bold": True, "bg_color": "#FEF3C7", "num_format": '@', "border": 1})
 
         for col_idx, col_name in enumerate(df_out.columns):
@@ -1850,7 +1850,7 @@ def _build_billing_excel_bytes(harian_filt: pd.DataFrame) -> bytes:
                                 ws.write_string(row_idx, col_idx, rupiah_text, fmt)
                                 lengths.append(len(rupiah_text))
                             else:
-                                ws.write_number(row_idx, col_idx, rounded, fmt)
+                                ws.write_string(row_idx, col_idx, str(rounded), fmt)
                                 lengths.append(len(str(rounded)))
                             continue
                     except (TypeError, ValueError, OverflowError):
