@@ -5210,7 +5210,7 @@ def render_admin_login():
         """
         <div class="login-header">
             <div style="font-size: 2.2rem; margin-bottom: 4px;">🔐</div>
-            <span class="login-kicker">AYU AGENCY · CONTROL CENTER</span>
+            <span class="login-kicker">YC AGENCY · CONTROL CENTER</span>
             <h1>PORTAL ADMIN &amp; SUPERVISOR</h1>
             <p>Kelola data master dan pantau operasional lapangan dari satu tempat.</p>
         </div>
@@ -6778,7 +6778,7 @@ def render_admin_map():
     st.stop()
 
 # ====================================================
-# ADMIN: PEMERIKSAAN DAN PENGELOLAAN LAPORAN MASUK
+# ADMIN: PEMERIKSN DAN PENGELOLN LAPORAN MASUK
 # ====================================================
 # Source: pages/admin/records.py
 def _row_snapshot(row):
@@ -8032,7 +8032,7 @@ def render_admin_spg_leaderboard():
         if selected_spg_keys is None:
             _render_spg_leaderboard_podium(ranking)
         else:
-            st.caption("Podium foto ditampilkan saat filter SPG adalah Semua SPG.")
+            st.caption("Podium foto ditampilkan st filter SPG adalah Semua SPG.")
 
         st.markdown("### Capaian Teratas")
         summary_metrics = [
@@ -8462,7 +8462,7 @@ def render_admin_sidebar():
                         ("💰 Harga Rokok", "Master_Harga", "admin_nav_prices"),
                         ("💸 Fee SPG & Supervisi", "Master_Fee", "admin_nav_fees"),
                         ("💼 Management Fee", "Master_Management_Fee", "admin_nav_management_fee"),
-                        ("🚗 Plat Kendaraan", "Master_Plat", "admin_nav_vehicles"),
+                        ("🚗 Plat Kendarn", "Master_Plat", "admin_nav_vehicles"),
                         ("📍 Lokasi Warkop", "Master_Lokasi", "admin_nav_locations"),
                     ],
                 ),
@@ -8828,27 +8828,27 @@ def render_admin_team_names():
     st.stop()
 
 # ====================================================
-# ADMIN: MASTER KENDARAAN DAN PLAT NOMOR
+# ADMIN: MASTER KENDARN DAN PLAT NOMOR
 # ====================================================
 # Source: pages/admin/vehicles.py
 def render_admin_vehicles():
-    st.markdown("## 🚗 Master Data: Plat Nomor Kendaraan Operasional")
-    st.caption("Tambah atau hapus daftar plat nomor kendaraan operasional secara fleksibel.")
+    st.markdown("## 🚗 Master Data: Plat Nomor Kendarn Operasional")
+    st.caption("Tambah atau hapus daftar plat nomor kendarn operasional secara fleksibel.")
 
-    plat_list = load_master_plat_kendaraan()
+    plat_list = load_master_plat_kendarn()
 
     with st.form("form_tambah_plat"):
-        st.markdown("#### Tambah Plat Nomor Kendaraan Baru")
-        new_plat_input = st.text_input("Plat Nomor Kendaraan", placeholder="Contoh: L 1234 ABC")
-        btn_add_plat = st.form_submit_button("➕ Tambah Plat Kendaraan")
+        st.markdown("#### Tambah Plat Nomor Kendarn Baru")
+        new_plat_input = st.text_input("Plat Nomor Kendarn", placeholder="Contoh: L 1234 ABC")
+        btn_add_plat = st.form_submit_button("➕ Tambah Plat Kendarn")
 
         if btn_add_plat:
             p_clean = new_plat_input.strip().upper()
             if p_clean:
                 if p_clean not in plat_list:
                     plat_list.append(p_clean)
-                    save_master_plat_kendaraan(plat_list)
-                    st.success(f"✅ Plat kendaraan '{p_clean}' berhasil ditambahkan!")
+                    save_master_plat_kendarn(plat_list)
+                    st.success(f"✅ Plat kendarn '{p_clean}' berhasil ditambahkan!")
                     st.rerun()
                 else:
                     st.warning("Plat nomor kendaraan tersebut sudah ada dalam daftar.")
@@ -11261,7 +11261,7 @@ def run_app():
             """
             <div class="login-header">
                 <div style="font-size: 2.2rem; margin-bottom: 4px;">📝</div>
-                <span class="login-kicker">AYU AGENCY</span>
+                <span class="login-kicker">YC AGENCY</span>
                 <h1>APLIKASI LAPORAN &amp; MONITORING SPG</h1>
                 <p>Pantau aktivitas lapangan, jadwal tim, dan laporan penjualan dalam satu ruang kerja.</p>
             </div>
