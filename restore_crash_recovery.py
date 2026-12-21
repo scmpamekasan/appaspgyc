@@ -29,6 +29,19 @@ def _atomic(path, content):
         if os.path.exists(tmp): os.unlink(tmp)
 
 
+def _unlink(path):
+    path = Path(path).resolve()
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    directory = os.open(str(path.parent), os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def _read():
     if not JOURNAL.exists(): return None
     return json.loads(JOURNAL.read_text(encoding='utf-8'))
@@ -42,7 +55,7 @@ def _recover_locked():
     for filename, encoded in state['old'].items():
         path = Path(filename)
         if encoded is None:
-            path.unlink(missing_ok=True)
+            _unlink(path)
         else:
             _atomic(path, base64.b64decode(encoded, validate=True))
     state['status'] = 'rolled_back'
@@ -70,13 +83,18 @@ def restore_files_durable(file_contents):
         _recover_locked()
         old = {}
         for name, content in file_contents.items():
-            if not isinstance(content, bytes): raise TypeError('Isi file restore harus bytes')
             path = Path(name).resolve()
+            if content is not None and not isinstance(content, bytes):
+                raise TypeError('Isi file restore harus bytes atau None untuk menghapus file')
             old[str(path)] = base64.b64encode(path.read_bytes()).decode() if path.exists() else None
         state = {'id': str(uuid.uuid4()), 'status': 'prepared', 'old': old}
         _atomic(JOURNAL, json.dumps(state).encode())
         try:
-            for name, content in file_contents.items(): _atomic(name, content)
+            for name, content in file_contents.items():
+                if content is None:
+                    _unlink(name)
+                else:
+                    _atomic(name, content)
             state['status'] = 'committed'
             _atomic(JOURNAL, json.dumps(state).encode())
         except BaseException:
