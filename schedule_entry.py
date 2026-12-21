@@ -1,4 +1,7 @@
 import hashlib
+import fcntl
+import tempfile
+from contextlib import contextmanager
 import hmac
 import json
 import os
@@ -29,7 +32,7 @@ from shared_helpers import (
 from team_brand_sync import resolve_team_allowed_brands, sync_masters_from_schedule_upload
 
 # Source: config/constants.py
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycby3PbfYqOGyPXYe-egHwB80OICnCA63GvF4u-7vdniqMMaluwkmEQ64Z6xKztiB9ZA/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxQiaMNN_tc7YvgO8J0jyFVwIh84TNQ35-oZpJoTTmP5YCfHlbmJN0vKr4P7VLVTIk38g/exec"
 
 DB_FILE = "rekap_laporan_spg.csv"
 DB_SUPERVISI_KONTAK_FILE = "rekap_kontak_supervisi.csv"
@@ -45,7 +48,7 @@ MASTER_SUPERVISI_FILE = "master_nama_supervisi.json"
 MASTER_TEAM_BRAND_FILE = "master_team_brand.json"
 MASTER_PLAT_FILE = "master_plat_kendaraan.json"
 MASTER_TEAM_NAME_FILE = "master_nama_team.json"
-JADWAL_SPG_FILE = "Jadwal SPG YC.xlsx"
+JADWAL_SPG_FILE = "Jadwal SPG AA.xlsx"
 LOCKED_LKK_POINT_FILE = "titik_lkk_aktif_team.json"
 WARKOP_VISIT_STATUS_FILE = "status_warkop_kunjungan.json"
 GEOJSON_INDEX_FILE = os.path.join("geojson_by_kecamatan", "_index.json")
@@ -208,55 +211,6 @@ def _read_json_safe(path: str) -> dict | list | None:
     return _cached_read_json(path, _file_mtime(path))
 
 
-@st.cache_data(show_spinner=False)
-def _cached_load_db_transformed(path: str, mtime: int) -> pd.DataFrame:
-    df = pd.read_csv(path)
-    if "Usia" in df.columns and "Range_Umur" not in df.columns:
-        df = df.rename(columns={"Usia": "Range_Umur"})
-    for column in EXPECTED_COLUMNS:
-        if column not in df.columns:
-            df[column] = "-"
-    return df[EXPECTED_COLUMNS]
-
-
-def load_database():
-    if os.path.exists(DB_FILE):
-        try:
-            return _cached_load_db_transformed(DB_FILE, _file_mtime(DB_FILE)).copy()
-        except Exception:
-            return pd.DataFrame(columns=EXPECTED_COLUMNS)
-    return pd.DataFrame(columns=EXPECTED_COLUMNS)
-
-
-def save_database(df):
-    write_dataframe_atomic(df, DB_FILE)
-
-
-@st.cache_data(show_spinner=False)
-def _cached_load_sup_transformed(path: str, mtime: int) -> pd.DataFrame:
-    df = pd.read_csv(path)
-    for column in EXPECTED_SUPERVISI_COLUMNS:
-        if column not in df.columns:
-            df[column] = "-"
-    return df[EXPECTED_SUPERVISI_COLUMNS]
-
-
-def load_supervisi_database():
-    if os.path.exists(DB_SUPERVISI_KONTAK_FILE):
-        try:
-            return _cached_load_sup_transformed(
-                DB_SUPERVISI_KONTAK_FILE,
-                _file_mtime(DB_SUPERVISI_KONTAK_FILE),
-            ).copy()
-        except Exception:
-            return pd.DataFrame(columns=EXPECTED_SUPERVISI_COLUMNS)
-    return pd.DataFrame(columns=EXPECTED_SUPERVISI_COLUMNS)
-
-
-def save_supervisi_database(df):
-    write_dataframe_atomic(df, DB_SUPERVISI_KONTAK_FILE)
-
-
 _LOCATION_MASTER_ALIASES = {
     "Kota": ("KOTA",),
     "Kecamatan": ("Sektor", "SEKTOR", "Wilayah"),
@@ -327,39 +281,6 @@ def location_master_for_storage(frame: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def load_master_lokasi_excel():
-    if os.path.exists(MASTER_LOKASI_FILE):
-        try:
-            return normalize_location_master_columns(
-                _cached_read_excel(
-                    MASTER_LOKASI_FILE,
-                    _file_mtime(MASTER_LOKASI_FILE),
-                )
-            )
-        except Exception as exc:
-            st.error(f"Gagal membaca file Excel {MASTER_LOKASI_FILE}: {exc}")
-            return pd.DataFrame(columns=["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"])
-    return pd.DataFrame(
-        columns=["Kota", "Kecamatan", "Nama Warkop / LKK", "Alamat Warkop / LKK"],
-        data=[
-            ["Surabaya", "Kecamatan Default", "Warkop Cak No", "-"],
-            ["Surabaya", "Kecamatan Default", "Warkop Pitoe", "-"],
-        ],
-    )
-
-
-def save_master_lokasi_excel(df_excel):
-    try:
-        write_dataframe_atomic(
-            location_master_for_storage(df_excel),
-            MASTER_LOKASI_FILE,
-            sheet_name="Data LKK Rapih",
-        )
-        return True
-    except Exception as exc:
-        st.error(f"Gagal menyimpan file Excel: {exc}")
-        return False
-
 def load_master_akses() -> dict:
     """Load PIN/access settings by role and person."""
     data = _read_json_safe(MASTER_AKSES_FILE)
@@ -389,85 +310,6 @@ def load_master_akses() -> dict:
     return base
 
 
-def save_master_akses(akses_cfg: dict) -> bool:
-    payload = {
-        "supervisi_default_pin": str(akses_cfg.get("supervisi_default_pin") or DEFAULT_SUPERVISI_PIN).strip(),
-        "spg_default_pin": str(akses_cfg.get("spg_default_pin") or DEFAULT_SPG_PIN).strip(),
-        "require_spg_pin": bool(akses_cfg.get("require_spg_pin", False)),
-        "supervisi_pins": {
-            str(key).strip(): str(value).strip()
-            for key, value in (akses_cfg.get("supervisi_pins") or {}).items()
-            if str(key).strip() and str(value).strip()
-        },
-        "spg_pins": {
-            str(key).strip(): str(value).strip()
-            for key, value in (akses_cfg.get("spg_pins") or {}).items()
-            if str(key).strip() and str(value).strip()
-        },
-    }
-    write_json_atomic(MASTER_AKSES_FILE, payload)
-    return True
-
-
-def verify_user_pin(role: str, person_name: str, entered_pin: str, akses_cfg: dict | None = None) -> bool:
-    cfg = akses_cfg if isinstance(akses_cfg, dict) else load_master_akses()
-    pin_in = str(entered_pin or "").strip()
-    if not pin_in:
-        return False
-
-    role_norm = str(role or "").strip().casefold()
-    person_key = str(person_name or "").strip().casefold()
-
-    if role_norm == "supervisi":
-        expected = cfg.get("supervisi_default_pin", DEFAULT_SUPERVISI_PIN)
-        for key, value in cfg.get("supervisi_pins", {}).items():
-            if str(key).strip().casefold() == person_key and str(value).strip():
-                expected = str(value).strip()
-                break
-        return hmac.compare_digest(_hash_pin(pin_in), _hash_pin(expected))
-
-    if role_norm == "spg":
-        expected = cfg.get("spg_default_pin", DEFAULT_SPG_PIN)
-        for key, value in cfg.get("spg_pins", {}).items():
-            if str(key).strip().casefold() == person_key and str(value).strip():
-                expected = str(value).strip()
-                break
-        return hmac.compare_digest(_hash_pin(pin_in), _hash_pin(expected))
-
-    return False
-
-
-def verify_admin_password(entered_password: str) -> bool:
-    try:
-        expected = st.secrets.get("ADMIN_PASSWORD")
-    except FileNotFoundError:
-        expected = None
-    expected = expected or os.environ.get("ADMIN_PASSWORD")
-    if not expected:
-        st.error("Password admin belum dikonfigurasi. Atur ADMIN_PASSWORD di Streamlit secrets atau environment.")
-        return False
-    return hmac.compare_digest(str(entered_password or ""), str(expected or ""))
-
-
-def reset_session_on_user_change():
-    st.session_state["logged_in"] = False
-    st.session_state["user_spg"] = st.session_state.get("selected_team_login", "")
-    st.session_state["nama_supervisi_aktif"] = ""
-    st.session_state["spg_terjadwal_list"] = []
-    st.session_state["sektor_terjadwal_login"] = ""
-    st.session_state["spg_authenticated_name"] = ""
-    st.session_state["show_titik_lkk_spg"] = False
-    st.session_state["draft_konsumen"] = ""
-    st.session_state["draft_nohp"] = ""
-    st.session_state["draft_ig"] = ""
-    st.session_state["draft_bungkus"] = 0
-    st.session_state["draft_bumo"] = ""
-    st.session_state["draft_brand"] = ""
-    st.session_state["draft_gender"] = "L"
-    st.session_state["draft_range_umur"] = ""
-    st.session_state["spg_form_nonce"] = st.session_state.get("spg_form_nonce", 0) + 1
-    st.session_state["sup_kontak_nonce"] = st.session_state.get("sup_kontak_nonce", 0) + 1
-
 def load_jadwal_spg():
     if os.path.exists(JADWAL_SPG_FILE):
         try:
@@ -478,82 +320,8 @@ def load_jadwal_spg():
     return pd.DataFrame()
 
 
-def save_jadwal_spg(df):
-    try:
-        write_dataframe_atomic(df, JADWAL_SPG_FILE)
-        return True
-    except Exception as exc:
-        st.error(f"Gagal menyimpan file Jadwal SPG {JADWAL_SPG_FILE}: {exc}")
-        return False
-
-
 def _today_wib():
     return (datetime.now(timezone.utc) + timedelta(hours=7)).date()
-
-
-def get_schedule_info_for_team(team_name, target_date=None):
-    df_jadwal = load_jadwal_spg()
-    if df_jadwal.empty:
-        return False, "Tidak Ada Jadwal Team Tersebut Untuk Hari Ini", "Surabaya", [], pd.DataFrame()
-
-    city_column, district_column = _location_columns(df_jadwal)
-    if not city_column or not district_column:
-        return False, "Tidak Ada Jadwal Team Tersebut Untuk Hari Ini", "Surabaya", [], pd.DataFrame()
-
-    reference_date = target_date or _today_wib()
-    date_column = _named_column(df_jadwal, "tanggal")
-    team_column = _named_column(df_jadwal, "nama team", "nama tim", "team", "tim")
-
-    if date_column and team_column:
-        matched_rows = []
-        for _, row in df_jadwal.iterrows():
-            if _parsed_schedule_date(row.get(date_column)) != reference_date:
-                continue
-            if not _is_same_team_reference(row.get(team_column, ""), team_name):
-                continue
-            district = normalize_text(row.get(district_column, ""))
-            if not district:
-                continue
-            matched_row = row.to_dict()
-            matched_row.setdefault("Kota", normalize_text(row.get(city_column, "")))
-            matched_row.setdefault("Kecamatan", district)
-            matched_rows.append(matched_row)
-
-        if not matched_rows:
-            return False, "Tidak Ada Jadwal Team Tersebut Untuk Hari Ini", "Surabaya", [], pd.DataFrame()
-
-        districts = sorted({normalize_text(row.get("Kecamatan", "")) for row in matched_rows if row.get("Kecamatan")})
-        cities = [normalize_text(row.get("Kota", "")) for row in matched_rows if row.get("Kota")]
-        city = cities[0] if cities else "Surabaya"
-        return True, "", city, districts, pd.DataFrame(matched_rows)
-
-    today_column = None
-    for column in df_jadwal.columns:
-        if _parsed_schedule_date(column) == reference_date:
-            today_column = column
-            break
-
-    if not today_column:
-        return False, "Tidak Ada Jadwal Team Tersebut Untuk Hari Ini", "Surabaya", [], pd.DataFrame()
-
-    matched_rows = []
-    for _, row in df_jadwal.iterrows():
-        value = normalize_text(row.get(today_column, ""))
-        if not value or value.lower() == "nan" or value == "-":
-            continue
-        if _is_same_team_reference(value, team_name):
-            city_value = normalize_text(row.get(city_column, ""))
-            district_value = normalize_text(row.get(district_column, ""))
-            if city_value or district_value:
-                matched_rows.append({"Kota": city_value, "Kecamatan": district_value})
-
-    if not matched_rows:
-        return False, "Tidak Ada Jadwal Team Tersebut Untuk Hari Ini", "Surabaya", [], pd.DataFrame()
-
-    districts = sorted({row["Kecamatan"] for row in matched_rows if row["Kecamatan"]})
-    cities = [row["Kota"] for row in matched_rows if row["Kota"]]
-    city = cities[0] if cities else "Surabaya"
-    return True, "", city, districts, pd.DataFrame(matched_rows)
 
 
 def get_schedule_team_names() -> list[str]:
@@ -629,7 +397,7 @@ def get_scheduled_slots_for_date(target_date: date | None = None) -> list[dict]:
             seen.add(key)
             slots.append({
                 "tanggal": parsed_date,
-                "tanggal_str": parsed_date.strftime("%d %b %Y"),
+                "tanggal_str": schedule_date_label(parsed_date),
                 "team": team_value,
                 "kota": city_value,
                 "kecamatan": district_value,
@@ -672,7 +440,7 @@ def get_scheduled_slots_for_date(target_date: date | None = None) -> list[dict]:
             seen.add(key)
             slots.append({
                 "tanggal": parsed_date,
-                "tanggal_str": parsed_date.strftime("%d %b %Y"),
+                "tanggal_str": schedule_date_label(parsed_date),
                 "team": team_value,
                 "kota": city_value,
                 "kecamatan": district_value,
@@ -722,6 +490,39 @@ def _backup_schedule_change(reason: str) -> None:
             st.warning(f"Jadwal tersimpan, tetapi backup tertunda: {exc}")
 
 
+@contextmanager
+def _schedule_file_guard():
+    lock_path = os.path.abspath(SCHEDULE_FILE) + ".integrity.lock"
+    with open(lock_path, "a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _schedule_pair_store():
+    from integrity import PairedScheduleStore
+    return PairedScheduleStore(os.path.abspath(SCHEDULE_FILE) + ".pair.journal")
+
+
+def recover_schedule_pair():
+    with _schedule_file_guard():
+        recovered = _schedule_pair_store().recover()
+    if recovered:
+        st.cache_data.clear()
+    return recovered
+
+
+def _commit_schedule_pair(frame, details):
+    excel = BytesIO()
+    frame.to_excel(excel, index=False, engine="openpyxl")
+    payload = json.dumps(details, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+    with _schedule_file_guard():
+        _schedule_pair_store().replace({SCHEDULE_FILE: excel.getvalue(), SCHEDULE_DETAIL_FILE: payload})
+    st.cache_data.clear()
+
+
 def schedule_last_updated_label() -> str:
     mtimes = []
     for path in (SCHEDULE_FILE, SCHEDULE_DETAIL_FILE):
@@ -766,7 +567,66 @@ def load_schedule():
     return flat_schedule[0] if flat_schedule else frame
 
 
+def past_schedule_changes(frame, details) -> list[str]:
+    """Tanggal lampau (sebelum hari ini WIB) yang akan berubah bila disimpan."""
+    today = _today_wib()
+
+    def past(schedule_frame, schedule_details):
+        flat = _flat_schedule_as_matrix(schedule_frame)
+        if flat:
+            schedule_frame = flat[0]
+        return {
+            key: _schedule_assignment_signature(item)
+            for key, item in schedule_assignments_snapshot(schedule_frame, schedule_details).items()
+            if parse_schedule_date(item["tanggal"]) < today
+        }
+
+    current_details = load_details()
+    before = past(load_schedule(), current_details)
+    after = past(
+        load_schedule() if frame is None else frame,
+        current_details if details is None else details,
+    )
+    return sorted(
+        schedule_date_label(key.split(" ")[0])
+        for key in set(before) | set(after)
+        if before.get(key) != after.get(key)
+    )
+
+
+def _past_schedule_is_safe(frame, details) -> bool:
+    changed = past_schedule_changes(frame, details)
+    if changed:
+        st.error(
+            "Jadwal yang sudah lewat terkunci dan tidak bisa diubah: "
+            + ", ".join(dict.fromkeys(changed))
+        )
+        return False
+    return True
+
+
+def freeze_past_schedule_details() -> int:
+    """Simpan detail (termasuk brand) jadwal lampau agar tidak ikut master yang berubah."""
+    stored = read_json(SCHEDULE_DETAIL_FILE, {})
+    if not isinstance(stored, dict):
+        return 0
+    today = _today_wib()
+    missing = {}
+    for key, record in load_details().items():
+        if not isinstance(record, dict):
+            continue
+        work_date = parse_schedule_date(str(key).split("|")[0].split(" ")[0])
+        if work_date and work_date < today and stored.get(key) != record:
+            missing[key] = record
+    if missing:
+        write_json_atomic(SCHEDULE_DETAIL_FILE, {**stored, **missing})
+        st.cache_data.clear()
+    return len(missing)
+
+
 def save_schedule(frame):
+    if not _past_schedule_is_safe(frame, None):
+        return False
     try:
         write_dataframe_atomic(frame, SCHEDULE_FILE)
     except Exception as exc:
@@ -805,12 +665,19 @@ def load_details():
             if not isinstance(saved, dict):
                 details[key] = record
             else:
+                # For flat workbooks the Excel row is authoritative, including
+                # its date and personnel. Preserve non-Excel metadata such as brands.
                 for field, value in record.items():
-                    saved.setdefault(field, value)
+                    if field == "brands":
+                        saved.setdefault(field, value)
+                    else:
+                        saved[field] = value
     return details
 
 
 def save_details(details):
+    if not _past_schedule_is_safe(None, details):
+        return False
     try:
         write_json_atomic(SCHEDULE_DETAIL_FILE, details)
     except (OSError, TypeError, ValueError) as exc:
@@ -821,63 +688,18 @@ def save_details(details):
 
 
 
-def save_schedule_with_details(frame, details):
-    """Save schedule and details together; restore originals on write failure.
-
-    This protects against ordinary write errors, not abrupt power loss or
-    concurrent writers in separate server processes.
-    """
-    import tempfile
-    import threading
-    if not hasattr(save_schedule_with_details, "_lock"):
-        save_schedule_with_details._lock = threading.RLock()
-    with save_schedule_with_details._lock:
-        paths = (SCHEDULE_FILE, SCHEDULE_DETAIL_FILE)
-        originals = {}
-        try:
-            for path in paths:
-                with open(path, "rb") as source:
-                    originals[path] = source.read()
-        except FileNotFoundError:
-            for path in paths:
-                if path not in originals and not os.path.exists(path):
-                    originals[path] = None
-            for path in paths:
-                if path not in originals:
-                    with open(path, "rb") as source:
-                        originals[path] = source.read()
-        try:
-            write_dataframe_atomic(frame, SCHEDULE_FILE)
-            write_json_atomic(SCHEDULE_DETAIL_FILE, details)
-        except Exception as exc:
-            rollback_errors = []
-            for path in paths:
-                try:
-                    previous = originals[path]
-                    if previous is None:
-                        if os.path.exists(path):
-                            os.remove(path)
-                    else:
-                        directory = os.path.dirname(os.path.abspath(path))
-                        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temp:
-                            temp.write(previous)
-                            temp_path = temp.name
-                        try:
-                            os.replace(temp_path, path)
-                        finally:
-                            if os.path.exists(temp_path):
-                                os.remove(temp_path)
-                except Exception as rollback_exc:
-                    rollback_errors.append(str(rollback_exc))
-            st.cache_data.clear()
-            message = f"Gagal menyimpan jadwal dan detail: {exc}"
-            if rollback_errors:
-                message += "; rollback juga gagal: " + "; ".join(rollback_errors)
-            st.error(message)
+def save_schedule_with_details(frame, details, *, allow_historical_revision=False):
+    """Commit Excel and JSON with a durable roll-forward journal and process lock."""
+    try:
+        recover_schedule_pair()
+        if not allow_historical_revision and not _past_schedule_is_safe(frame, details):
             return False
-        st.cache_data.clear()
-        _backup_schedule_change("Jadwal dan Detail SPG")
-        return True
+        _commit_schedule_pair(frame, details)
+    except Exception as exc:
+        st.error(f"Gagal menyimpan jadwal dan detail: {exc}. Periksa jurnal pemulihan sebelum mencoba ulang.")
+        return False
+    _backup_schedule_change("Jadwal dan Detail SPG")
+    return True
 
 def team_mapping():
     defaults = {f"Team SPG {number}": f"Team SPG {number}" for number in range(1, 21)}
@@ -999,15 +821,41 @@ def is_active(value):
     return str(value).strip().lower() not in {"", "-", "nan", "none"}
 
 
+SCHEDULE_DISPLAY_DATE_FORMAT = "%d-%m-%Y"
+
+
 def parse_schedule_date(value):
-    if pd.isna(value):
+    """Read Excel dates and legacy internal keys without month/day ambiguity."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (datetime, date, pd.Timestamp)):
+        return value.date() if isinstance(value, datetime) else value
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
         return None
     text = str(value).strip()
-    dayfirst = not bool(re.match(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}", text))
-    parsed = pd.to_datetime(value, dayfirst=dayfirst, errors="coerce")
-    if pd.isna(parsed):
+    if not text or text.casefold() in {"nan", "nat", "none", "-"}:
         return None
-    return parsed.date()
+    # Existing matrix headers: YYYY-MM-DD 00:00:00; Excel: DD-MM-YYYY.
+    for pattern, fmt in (
+        (r"\d{4}-\d{1,2}-\d{1,2}(?:[ T]00:00:00)?", "%Y-%m-%d"),
+        (r"\d{4}/\d{1,2}/\d{1,2}", "%Y/%m/%d"),
+        (r"\d{1,2}-\d{1,2}-\d{4}", "%d-%m-%Y"),
+        (r"\d{1,2}/\d{1,2}/\d{4}", "%d/%m/%Y"),
+    ):
+        if re.fullmatch(pattern, text):
+            try:
+                return datetime.strptime(text[:10] if fmt == "%Y-%m-%d" else text, fmt).date()
+            except ValueError:
+                return None
+    return None
+
+
+def schedule_date_label(value):
+    parsed = parse_schedule_date(value)
+    return parsed.strftime(SCHEDULE_DISPLAY_DATE_FORMAT) if parsed else ""
 
 
 def clean_str_cell(value) -> str:
@@ -1043,8 +891,10 @@ def _flat_schedule_as_matrix(frame):
         team = clean_str_cell(row.get(column_map["nama team"]))
         city = clean_str_cell(row.get(column_map["kota"]))
         district = clean_str_cell(row.get(column_map["sektor"]))
-        if work_date is None or not team or not city or not district:
-            continue
+        if work_date is None:
+            raise ValueError(f"Tanggal Excel tidak valid: {row.get(column_map['tanggal'])!r}. Gunakan DD-MM-YYYY.")
+        if not team or not city or not district:
+            raise ValueError("Baris jadwal Excel wajib berisi Nama Team, Kota, dan Sektor.")
 
         date_col = date_column(work_date)
         date_columns.add(date_col)
@@ -1274,12 +1124,14 @@ def render_schedule_audit() -> None:
             "Perubahan dari",
             value=earliest,
             key="schedule_audit_start",
+            format="DD-MM-YYYY",
         )
     with col_end:
         end_date = st.date_input(
             "Sampai",
             value=latest,
             key="schedule_audit_end",
+            format="DD-MM-YYYY",
         )
     with col_action:
         action_labels = {
@@ -1345,7 +1197,7 @@ def render_schedule_audit() -> None:
         rows.append(
             {
                 "Waktu": timestamp_label,
-                "Tanggal kerja": record.get("tanggal", "—"),
+                "Tanggal kerja": schedule_date_label(record.get("tanggal")) or "—",
                 "Kota / Sektor": " · ".join(
                     value
                     for value in (record.get("kota", ""), record.get("kecamatan", ""))
@@ -1500,7 +1352,7 @@ def parse_flat_schedule_header(column):
 
 def _parse_flat_row_schedule_upload(uploaded_file):
     """
-    Parser khusus format tabel baru (`Jadwal SPG YC_2.xlsx`):
+    Parser khusus format tabel baru (`Jadwal SPG AA_2.xlsx`):
     Tanggal | Nama Team | Nama SPG 1 | Nama SPG 2 | Nama Supervisi | Kendaraan / Plat Nomor | Kota | Sektor
     """
     uploaded_file.seek(0)
@@ -1561,6 +1413,7 @@ def _parse_flat_row_schedule_upload(uploaded_file):
         if not any([pd.notna(raw_date), team, spg1, spg2, spv, plat, kota, sektor]):
             continue
 
+        # Strict day-month-year interpretation for workbook text values.
         work_date = parse_schedule_date(raw_date)
         if work_date is None:
             return None, None, None, None, None, None, f"Baris {row_num}: Format Tanggal tidak valid ({raw_date})."
@@ -1804,9 +1657,9 @@ def retain_matching_schedule_details(details, frame, city_col, district_col, dat
             team = row.get(date_col)
             if not is_active(team):
                 continue
-            work_date = pd.to_datetime(date_col, errors="coerce")
-            if not pd.isna(work_date):
-                assignments[assignment_key(work_date.date(), city, district)] = str(team).strip()
+            work_date = parse_schedule_date(date_col)
+            if work_date is not None:
+                assignments[assignment_key(work_date, city, district)] = str(team).strip()
 
     retained = {}
     for key, saved in details.items():
@@ -1972,7 +1825,7 @@ def build_schedule_preview(frame, details, city_col, district_col, date_cols, up
         preview_rows = []
         for _, item in flat_details.items():
             preview_rows.append({
-                "Tanggal": format_date_for_display(item.get("tanggal", "")),
+                "Tanggal": schedule_date_label(item.get("tanggal", "")),
                 "Nama Team": item.get("team", ""),
                 "Nama SPG 1": item.get("spg_1", "") or "-",
                 "Nama SPG 2": item.get("spg_2", "") or "-",
@@ -1984,7 +1837,8 @@ def build_schedule_preview(frame, details, city_col, district_col, date_cols, up
             })
         df_prev = pd.DataFrame(preview_rows)
         if not df_prev.empty:
-            df_prev = df_prev.sort_values(by=["Tanggal", "Kota", "Sektor"]).reset_index(drop=True)
+            df_prev = df_prev.assign(_sort_date=df_prev["Tanggal"].map(parse_schedule_date))
+            df_prev = df_prev.sort_values(by=["_sort_date", "Kota", "Sektor"]).drop(columns="_sort_date").reset_index(drop=True)
         return df_prev
 
     preview_rows = []
@@ -2017,7 +1871,7 @@ def build_schedule_preview(frame, details, city_col, district_col, date_cols, up
 
 
 def week_info(value):
-    from operational_calendar import operational_week
+    from shared_helpers import operational_week
     start, end, year, number = operational_week(value)
     label = f"Minggu ke-{number} ({year}) · {start:%d-%m-%Y} s.d. {end:%d-%m-%Y}"
     return label, (year, number)
@@ -2083,6 +1937,15 @@ def store_assignment_details(details, dates, city, districts, team, vehicle, bra
                 "brands": list(brands),
             }
     return details
+
+
+def _entry_widget_id(entry) -> str:
+    content = json.dumps(
+        [entry.get(k) for k in ("city", "district", "team", "spg_1", "spg_2", "supervisi", "vehicle", "brands")],
+        ensure_ascii=False, default=str,
+    )
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:8]
+    return f"{entry['row']}_{entry['date_col']}_{digest}"
 
 
 def render_today_add_schedule_form(schedule, city_col, district_col, work_date, details):
@@ -2225,6 +2088,7 @@ def render_today_add_schedule_form(schedule, city_col, district_col, work_date, 
 def render_today_schedule_editor(
     work_date: date,
     show_add_form: bool = True,
+    allow_historical_revision: bool = False,
 ) -> None:
     schedule = load_schedule()
     city_col, district_col = find_meta_columns(schedule)
@@ -2269,7 +2133,7 @@ def render_today_schedule_editor(
             f"{work_date.strftime('%d-%m-%Y')}."
         )
     for entry in entries:
-        entry_id = f"{entry['row']}_{entry['date_col']}"
+        entry_id = _entry_widget_id(entry)
         spg_caption = " & ".join(
             name for name in (entry["spg_1"], entry["spg_2"]) if name
         ) or "Belum diatur"
@@ -2358,7 +2222,38 @@ def render_today_schedule_editor(
                     "vehicle": entry["vehicle"],
                     "brands": list(edited_brands),
                 }
-                if save_schedule_with_details(schedule, details):
+                # The flat Excel workbook is authoritative. Update its matching
+                # personnel row too, otherwise load_details() would undo the edit.
+                workbook_to_save = schedule
+                if allow_historical_revision:
+                    raw_workbook = _read_schedule_workbook()
+                    column_map = {str(c).strip().casefold(): c for c in raw_workbook.columns}
+                    if FLAT_SCHEDULE_REQUIRED_COLS.issubset(column_map):
+                        date_field = column_map["tanggal"]
+                        city_field = column_map["kota"]
+                        district_field = column_map["sektor"]
+                        matches = [
+                            ix for ix, raw_row in raw_workbook.iterrows()
+                            if parse_schedule_date(raw_row.get(date_field)) == work_date
+                            and clean_str_cell(raw_row.get(city_field)).casefold() == entry["city"].casefold()
+                            and clean_str_cell(raw_row.get(district_field)).casefold() == entry["district"].casefold()
+                        ]
+                        if len(matches) != 1:
+                            st.error("Revisi dibatalkan: baris Excel tidak unik atau tidak ditemukan.")
+                            continue
+                        workbook_to_save = raw_workbook.copy()
+                        ix = matches[0]
+                        for field, value in (
+                            ("nama team", edited_team),
+                            ("nama spg 1", edited_spg1),
+                            ("nama spg 2", edited_spg2),
+                            ("nama supervisi", edited_supervisi),
+                        ):
+                            workbook_to_save.at[ix, column_map[field]] = value
+                if save_schedule_with_details(
+                    workbook_to_save, details,
+                    allow_historical_revision=allow_historical_revision,
+                ):
                     _record_schedule_audit_safely(
                         audit_before,
                         schedule_assignments_snapshot(schedule, details),
@@ -2372,6 +2267,93 @@ def render_today_schedule_editor(
             schedule, city_col, district_col, work_date, details
         )
 
+
+
+def _safe_upload_assignments(frame, details):
+    """Build snapshot from the uploaded matrix plus its explicit details."""
+    return schedule_assignments_snapshot(frame, details)
+
+
+def _safe_upload_prepare(existing_frame, existing_details, upload_frame, city_col,
+                         district_col, date_cols, uploaded_vehicles, extra_payload,
+                         cutoff):
+    """Pure preview/merge planner. Does not mutate stored files."""
+    before = schedule_assignments_snapshot(existing_frame, existing_details)
+    flat = isinstance(extra_payload, dict) and extra_payload.get("format") == "flat_personnel"
+    if flat:
+        candidate_details = {k: dict(v) for k, v in extra_payload.get("details", {}).items()}
+    else:
+        candidate_details = {}
+        for _, row in upload_frame.iterrows():
+            city = clean_str_cell(row.get(city_col))
+            district = clean_str_cell(row.get(district_col))
+            for col in date_cols:
+                team = clean_str_cell(row.get(col))
+                if not is_active(team):
+                    continue
+                day = parse_schedule_date(col)
+                key = assignment_key(day, city, district)
+                old = existing_details.get(key, {})
+                # Matrix only specifies team/optional vehicle. Retain existing personnel
+                # if the team is unchanged; never erase personnel silently.
+                retained = dict(old) if isinstance(old, dict) and str(old.get("team", "")).casefold() == team.casefold() else {}
+                retained.update({"tanggal": day.isoformat(), "kota": city,
+                                 "kecamatan": district, "team": team})
+                if key in uploaded_vehicles:
+                    retained["vehicle"] = uploaded_vehicles[key]
+                retained.setdefault("spg_1", "")
+                retained.setdefault("spg_2", "")
+                retained.setdefault("supervisi", "")
+                retained.setdefault("vehicle", "")
+                retained.setdefault("brands", list(brands_for_team(team)))
+                candidate_details[key] = retained
+    incoming = _safe_upload_assignments(upload_frame, candidate_details)
+    cutoff = parse_schedule_date(cutoff)
+    if cutoff is None:
+        raise ValueError("Tanggal batas upload tidak valid")
+    eligible = {k: v for k, v in incoming.items()
+                if parse_schedule_date(v.get("tanggal")) >= cutoff}
+    additions = sorted(set(eligible) - set(before))
+    changes = sorted(k for k in set(eligible) & set(before)
+                     if _schedule_assignment_signature(eligible[k]) != _schedule_assignment_signature(before[k]))
+    locked = sorted(set(incoming) - set(eligible))
+    return before, eligible, candidate_details, additions, changes, locked
+
+
+def _safe_upload_merge(existing_frame, existing_details, eligible, additions, changes,
+                       overwrite, cutoff):
+    """Apply selected keys to copies only; never delete unspecified old assignments."""
+    cutoff = parse_schedule_date(cutoff)
+    merged = existing_frame.copy(deep=True)
+    details = {k: dict(v) if isinstance(v, dict) else v for k, v in existing_details.items()}
+    city_col, district_col = find_meta_columns(merged)
+    selected = additions + (changes if overwrite else [])
+    for key in selected:
+        item = eligible[key]
+        day = parse_schedule_date(item["tanggal"])
+        if day is None or day < cutoff:
+            raise ValueError("Jadwal sebelum tanggal upload tidak boleh diubah")
+        col = next((c for c in merged.columns if c not in {city_col, district_col}
+                    and parse_schedule_date(c) == day), None)
+        if col is None:
+            col = date_column(day)
+            merged[col] = "-"
+        city, district = item["kota"], item["kecamatan"]
+        matches = merged.index[
+            merged[city_col].astype(str).str.strip().str.casefold().eq(city.strip().casefold()) &
+            merged[district_col].astype(str).str.strip().str.casefold().eq(district.strip().casefold())]
+        if len(matches):
+            ix = matches[0]
+        else:
+            row = {c: "-" for c in merged.columns}
+            row[city_col], row[district_col] = city, district
+            merged = pd.concat([merged, pd.DataFrame([row])], ignore_index=True)
+            ix = merged.index[-1]
+        if key in additions and is_active(merged.at[ix, col]):
+            raise ValueError("Konflik jadwal: lokasi sudah terisi")
+        merged.at[ix, col] = item["team"]
+        details[key] = dict(item)
+    return merged, details
 
 def render_schedule_entry():
     schedule = load_schedule()
@@ -2416,7 +2398,7 @@ def render_schedule_entry():
         st.caption("Data team, personel SPG/Supervisi, merek rokok, dan kendaraan tersimpan otomatis.")
         col_date, col_city, col_team = st.columns(3)
         with col_date:
-            work_date = st.date_input("Tanggal kerja", value=_today_wib(), key="new_workday_date")
+            work_date = st.date_input("Tanggal kerja", value=_today_wib(), min_value=_today_wib(), key="new_workday_date", format="DD-MM-YYYY")
         with col_city:
             city = st.selectbox("Kota / Kabupaten", CITIES, key="new_workday_city")
         with col_team:
@@ -2487,16 +2469,16 @@ def render_schedule_entry():
         entries = []
         for row_index, row in schedule.iterrows():
             for date_col in date_cols:
-                parsed_date = pd.to_datetime(date_col, errors="coerce")
-                if pd.isna(parsed_date) or not is_active(row.get(date_col, "")):
+                parsed_date = parse_schedule_date(date_col)
+                if parsed_date is None or not is_active(row.get(date_col, "")):
                     continue
                 label, sort_key = week_info(parsed_date)
                 city_value = str(row.get(city_col, "") if pd.notna(row.get(city_col, "")) else "").strip()
                 district_value = str(row.get(district_col, "") if pd.notna(row.get(district_col, "")) else "").strip()
                 team_value = str(row.get(date_col, "")).strip()
-                saved = assignment_details(details, parsed_date.date(), city_value, district_value, team_value)
+                saved = assignment_details(details, parsed_date, city_value, district_value, team_value)
                 entries.append({
-                    "row": row_index, "date_col": date_col, "date": parsed_date.date(),
+                    "row": row_index, "date_col": date_col, "date": parsed_date,
                     "week": label, "week_sort": sort_key, "city": city_value,
                     "district": district_value, "team": team_value,
                     "spg_1": saved["spg_1"], "spg_2": saved["spg_2"], "supervisi": saved["supervisi"],
@@ -2548,7 +2530,7 @@ def render_schedule_entry():
             st.markdown(f"**{len(visible_entries)} jadwal aktif**")
 
             for entry in visible_entries:
-                entry_id = f"{entry['row']}_{entry['date_col']}"
+                entry_id = _entry_widget_id(entry)
                 team_widget_key = f"team_{entry_id}_{entry['team']}"
                 vehicle_widget_key = f"vehicle_{entry_id}_{entry['vehicle']}"
                 spg_caption = " & ".join([x for x in [entry["spg_1"], entry["spg_2"]] if x]) or "Belum diatur"
@@ -2568,10 +2550,13 @@ def render_schedule_entry():
                         f"SPG 1: {entry['spg_1'] or '-'} · SPG 2: {entry['spg_2'] or '-'} · "
                         f"Plat: {entry['vehicle'] or '-'}"
                     )
+                    if entry["date"] < _today_wib():
+                        st.info("🔒 Jadwal sudah selesai dan tidak bisa diubah.")
+                        continue
                     with st.form(f"edit_schedule_{entry_id}"):
                         col_date_edit, col_city_edit = st.columns(2)
                         with col_date_edit:
-                            edited_date = st.date_input("Tanggal kerja", value=entry["date"], key=f"date_{entry_id}")
+                            edited_date = st.date_input("Tanggal kerja", value=entry["date"], min_value=_today_wib(), key=f"date_{entry_id}", format="DD-MM-YYYY")
                         with col_city_edit:
                             city_index = CITIES.index(entry["city"]) if entry["city"] in CITIES else 0
                             edited_city = st.selectbox("Kota / Kabupaten", CITIES, index=city_index, key=f"city_{entry_id}")
@@ -2718,6 +2703,7 @@ def render_schedule_entry():
             "Tanggal acuan minggu template",
             value=_today_wib(),
             key="schedule_template_week",
+            format="DD-MM-YYYY",
         )
         st.download_button(
             "📄 Download Template Jadwal SPG (Format Baru)",
@@ -2769,85 +2755,84 @@ def render_schedule_entry():
                     width="stretch",
                     hide_index=True,
                 )
-                st.warning("Tindakan ini mengganti seluruh jadwal aktif dengan isi file di atas.")
+                # The uploaded workbook is the authority for incoming schedule dates.
+                # Past dates are shown for review but remain protected by the existing
+                # historical lock; never silently swap or rewrite persisted dates.
+                st.caption("Tanggal sumber: Excel (DD-MM-YYYY). Tanggal yang telah tersimpan tidak dikoreksi otomatis.")
+                batas_tanggal = _today_wib()
+                st.info(f"Jadwal sebelum {batas_tanggal:%d-%m-%Y} terkunci. "
+                        "Jadwal hari ini dan setelahnya dapat ditimpa setelah konfirmasi.")
+                before, eligible, candidate_details, additions, changes, locked = _safe_upload_prepare(
+                    schedule, details, upload_frame, upload_city_col, upload_district_col,
+                    upload_date_cols, uploaded_vehicles, extra_payload, batas_tanggal)
+                st.caption(f"Perbandingan: {len(additions)} jadwal baru; {len(changes)} berbeda; "
+                           f"{len(eligible)-len(additions)-len(changes)} sama; "
+                           f"{len(locked)} jadwal historis terkunci.")
+                if locked:
+                    st.warning(f"{len(locked)} jadwal sebelum {batas_tanggal:%d-%m-%Y} dilewati.")
+                if changes:
+                    st.warning("Ada jadwal berbeda. Pilih mode timpa hanya setelah memeriksa perubahan.")
+                    st.dataframe(pd.DataFrame([
+                        {"Tanggal": schedule_date_label(eligible[k]["tanggal"]), "Kota": eligible[k]["kota"],
+                         "Kecamatan": eligible[k]["kecamatan"],
+                         "Sebelum": _assignment_summary(before[k]),
+                         "Dari Excel": _assignment_summary(eligible[k])}
+                        for k in changes]), hide_index=True, width="stretch")
+                mode = st.radio("Pilihan upload jadwal", [
+                    "Tambahkan jadwal yang belum ada (aman)",
+                    "Tambahkan dan timpa jadwal berbeda mulai hari upload"],
+                    index=0, key="schedule_upload_safe_mode")
+                overwrite = mode.startswith("Tambahkan dan timpa")
+                approved = st.checkbox(
+                    f"Saya yakin akan menimpa {len(changes)} jadwal mulai {batas_tanggal:%d-%m-%Y}",
+                    value=False, key="schedule_upload_safe_approve") if overwrite and changes else False
+                count_changes = len(changes) if overwrite and approved else 0
+                st.caption(f"Akan disimpan: {len(additions)} tambahan dan {count_changes} perubahan. "
+                           "Jadwal yang tidak tercantum dalam Excel tetap dipertahankan.")
                 uploaded_team_names = schedule_team_names(upload_frame, upload_date_cols)
-                if len(uploaded_team_names) > 20:
-                    st.error("File jadwal berisi lebih dari 20 team; jumlah maksimum yang didukung adalah 20.")
-                elif not uploaded_team_names:
-                    st.error("File jadwal harus berisi minimal satu nama team aktif.")
-                if st.button(
-                    "Ganti Jadwal Aktif dengan File Excel Ini",
-                    type="primary",
-                    key="confirm_schedule_excel_upload",
-                ) and 0 < len(uploaded_team_names) <= 20:
-                    if isinstance(extra_payload, dict) and extra_payload.get("format") == "flat_personnel":
-                        updated_details = extra_payload.get("details", {})
-                        uploaded_spg_list = extra_payload.get("spgs", [])
-                    else:
-                        uploaded_spg_list = []
-                        updated_details = retain_matching_schedule_details(
-                            load_details(),
-                            upload_frame,
-                            upload_city_col,
-                            upload_district_col,
-                            upload_date_cols,
+                valid_teams = 0 < len(uploaded_team_names) <= 20
+                if not valid_teams:
+                    st.error("File harus memiliki 1 sampai 20 nama team.")
+                if st.button("Simpan Jadwal Sesuai Pilihan", type="primary",
+                             key="confirm_schedule_excel_upload",
+                             disabled=(not valid_teams or (not additions and not count_changes)
+                                       or (overwrite and bool(changes) and not approved))):
+                    # Never trust a stale preview: reload immediately before committing.
+                    latest_frame, latest_details = load_schedule(), load_details()
+                    if schedule_assignments_snapshot(latest_frame, latest_details) != before:
+                        st.error("Jadwal berubah sejak pratinjau. Muat ulang sebelum menyimpan.")
+                        st.stop()
+                    if _today_wib() != batas_tanggal:
+                        st.error("Tanggal upload telah berubah. Muat ulang untuk validasi ulang.")
+                        st.stop()
+                    merged, merged_details = _safe_upload_merge(
+                        latest_frame, latest_details, eligible, additions, changes,
+                        overwrite and approved, batas_tanggal)
+                    if save_schedule_with_details(merged, merged_details):
+                        _record_schedule_audit_safely(
+                            before, schedule_assignments_snapshot(merged, merged_details))
+                        # Synchronize only names/vehicles actually saved, never historical uploads.
+                        selected = additions + (changes if overwrite and approved else [])
+                        selected_vehicles = {k: uploaded_vehicles[k] for k in selected if k in uploaded_vehicles}
+                        selected_spgs = [name for k in selected for name in
+                                         (eligible[k].get("spg_1"), eligible[k].get("spg_2")) if name]
+                        selected_teams = list(dict.fromkeys(eligible[k]["team"] for k in selected))
+                        sync_ok, sync_info = sync_masters_from_schedule_upload(
+                            uploaded_team_names=selected_teams,
+                            uploaded_vehicles=selected_vehicles,
+                            uploaded_spgs=selected_spgs,
+                            team_names_file=TEAM_NAMES_FILE,
+                            team_brands_file=TEAM_BRANDS_FILE,
+                            vehicles_file=VEHICLES_FILE,
+                            brands_file=BRANDS_FILE,
+                            spg_file=MASTER_SPG_FILE,
                         )
-                        if uploaded_vehicles:
-                            for _, row in upload_frame.iterrows():
-                                city = str(row.get(upload_city_col, "")).strip()
-                                district = str(row.get(upload_district_col, "")).strip()
-                                if not city or not district:
-                                    continue
-                                for date_col in upload_date_cols:
-                                    team = row.get(date_col)
-                                    if not is_active(team):
-                                        continue
-                                    work_date = parse_schedule_date(date_col)
-                                    key = assignment_key(work_date, city, district)
-                                    if key not in uploaded_vehicles:
-                                        continue
-                                    saved = updated_details.get(key, {})
-                                    saved = saved.copy() if isinstance(saved, dict) else {}
-                                    saved["team"] = str(team).strip()
-                                    saved["vehicle"] = uploaded_vehicles[key]
-                                    if not saved.get("brands"):
-                                        saved["brands"] = brands_for_team(saved["team"])
-                                    updated_details[key] = saved
-
-                    if save_schedule(upload_frame):
-                        if save_details(updated_details):
-                            _record_schedule_audit_safely(
-                                audit_before,
-                                schedule_assignments_snapshot(upload_frame, updated_details),
-                            )
-                            sync_ok, sync_info = sync_masters_from_schedule_upload(
-                                uploaded_team_names=uploaded_team_names,
-                                uploaded_vehicles=uploaded_vehicles,
-                                uploaded_spgs=uploaded_spg_list,
-                                team_names_file=TEAM_NAMES_FILE,
-                                team_brands_file=TEAM_BRANDS_FILE,
-                                vehicles_file=VEHICLES_FILE,
-                                brands_file=BRANDS_FILE,
-                                spg_file=MASTER_SPG_FILE,
-                            )
-                            if sync_ok:
-                                added_plats = sync_info.get("added_vehicles", [])
-                                added_spgs = sync_info.get("added_spgs", [])
-                                extra_msgs = []
-                                if added_plats:
-                                    extra_msgs.append(f"{len(added_plats)} plat kendaraan baru")
-                                if added_spgs:
-                                    extra_msgs.append(f"{len(added_spgs)} nama SPG baru")
-                                extra_str = f" serta {', '.join(extra_msgs)} ditambahkan" if extra_msgs else ""
-                                st.success(
-                                    f"Jadwal berhasil diperbarui. {len(uploaded_team_names)} nama team "
-                                    f"disinkronkan; alokasi brand mengikuti Master Data atau rules default{extra_str}."
-                                )
-                                st.rerun()
-                            st.error(
-                                f"Jadwal berhasil diperbarui, tetapi sinkronisasi master gagal: {sync_info.get('error', '')}"
-                            )
+                        if not sync_ok:
+                            st.warning("Jadwal Excel dan JSON tersimpan, tetapi sinkronisasi master gagal: "
+                                       + str(sync_info.get("error", "")))
                         else:
-                            st.error(
-                                "Jadwal berhasil diperbarui, tetapi sinkronisasi detail jadwal gagal."
-                            )
+                            st.success(f"Berhasil: {len(additions)} tambahan, {count_changes} perubahan. "
+                                       "Jadwal historis dipertahankan.")
+                            st.rerun()
+                    else:
+                        st.error("Penyimpanan Excel/JSON gagal. Data asli dipulihkan bila memungkinkan.")
